@@ -7,6 +7,10 @@
 <p align="center">面向真实城市场景的体素化低空三维导航与空间智能体数字孪生调度平台<br>首个实景示范场景：武汉大学信息学部（463 栋 OSM 真实白模 + SRTM 地形）</p>
 
 <p align="center">
+  <a href="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml"><img src="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
+
+<p align="center">
   <strong>中文</strong> · <a href="README_EN.md">English</a>
 </p>
 
