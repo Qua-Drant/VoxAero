@@ -52,7 +52,9 @@ def test_attribution_lists_licences_and_product_hashes():
     hashes = dict(re.findall(r"\| `([\w.]+)` \| `([0-9a-f]{64})` \|", text))
     assert set(hashes) == {path.name for path in SYSU_DIR.iterdir() if path.name != ATTRIBUTION_FILE}
     for name, digest in hashes.items():
-        assert sha256((SYSU_DIR / name).read_bytes()).hexdigest() == digest, name
+        # 构建器以 LF 写出；Windows 检出若启用 core.autocrlf 会转为 CRLF，按 LF 归一后核验。
+        payload = (SYSU_DIR / name).read_bytes().replace(b"\r\n", b"\n")
+        assert sha256(payload).hexdigest() == digest, name
 
 
 def test_real_assets_are_wgs84_within_bounds(scene):
