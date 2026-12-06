@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
+import os
 import re
 import shutil
 import tempfile
+import urllib.error
 import urllib.request
+import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
@@ -25,6 +27,7 @@ from math import ceil, floor, sqrt
 from pathlib import Path
 from statistics import mean
 from time import perf_counter
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 import numpy as np
@@ -55,6 +58,21 @@ PLAN_BUDGET_MS = 500.0
 DATUM_PERCENTILE = 1.0
 ATTRIBUTION_FILE = "ATTRIBUTION.md"
 
+# 写入边界：spec 中的缓存目录只能落在 third_party/ 下，产物目录只能落在 scenes/ 下（均为严格子目录）。
+CACHE_ROOT = PROJECT_DIR / "third_party"
+OUTPUT_ROOT = PROJECT_DIR / "scenes"
+MANAGED_OUTPUTS = frozenset({*OUTPUT_FILES.values(), "scene.json", ATTRIBUTION_FILE})
+PROTECTED_DIRS = ("backend", "data", "docs", "frontend", "scripts", "tests", ".git", ".github")
+
+# 来源与规模边界：仅接受固定 HTTPS 主机、拒绝重定向，并限制下载、解压与解析规模。
+ALLOWED_SOURCE_HOSTS = frozenset({"api.openstreetmap.org", "s3.amazonaws.com"})
+MAX_OSM_BYTES = 64 * 1024 * 1024
+MAX_HGT_GZ_BYTES = 32 * 1024 * 1024
+HGT_SIZES = (1201, 3601)
+MAX_HGT_RAW_BYTES = 3601 * 3601 * 2
+MAX_TILES = 4
+DOWNLOAD_TIMEOUT_S = 120
+
 
 # ---------------------------------------------------------------------------
 # Skadi HGT 瓦片推导与跨整数经纬度拼接
@@ -81,13 +99,39 @@ def skadi_tiles(bbox: tuple[float, float, float, float]) -> list[tuple[int, int,
     return tiles
 
 
+def bounded_gunzip(payload: bytes, limit: int) -> bytes:
+    """有界解压 gzip：解压结果超过 limit 字节即拒绝，避免压缩炸弹耗尽内存。"""
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    raw = inflater.decompress(payload, limit + 1)
+    if len(raw) > limit or inflater.unconsumed_tail:
+        raise ValueError(f"Skadi HGT 解压后超过 {limit} 字节上限")
+    if not inflater.eof:
+        raise ValueError("Skadi HGT gzip 数据不完整")
+    return raw
+
+
 def decode_hgt(payload: bytes) -> np.ndarray:
-    raw = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
+    if len(payload) > MAX_HGT_GZ_BYTES and payload[:2] == b"\x1f\x8b":
+        raise ValueError(f"Skadi HGT 压缩包超过 {MAX_HGT_GZ_BYTES} 字节上限")
+    raw = bounded_gunzip(payload, MAX_HGT_RAW_BYTES) if payload[:2] == b"\x1f\x8b" else payload
+    if len(raw) not in {size * size * 2 for size in HGT_SIZES}:
+        raise ValueError("Skadi HGT 瓦片尺寸必须为 1201² 或 3601²")
     samples = np.frombuffer(raw, dtype=">i2")
     size = int(round(sqrt(len(samples))))
-    if size not in (1201, 3601) or size * size != len(samples):
-        raise ValueError("Skadi HGT 瓦片尺寸必须为 1201² 或 3601²")
     return samples.reshape(size, size)
+
+
+def validate_osm_payload(payload: bytes) -> None:
+    """确认 OSM XML 格式与规模：限制字节数、拒绝 DTD/实体声明、根元素必须为 <osm>。"""
+    if len(payload) > MAX_OSM_BYTES:
+        raise ValueError(f"OSM 提取超过 {MAX_OSM_BYTES} 字节上限")
+    if b"<!DOCTYPE" in payload or b"<!ENTITY" in payload:
+        raise ValueError("OSM 提取包含 DTD/实体声明，拒绝解析")
+    head = payload[:1024].lstrip()
+    if head.startswith(b"<?xml"):
+        head = head[head.find(b"?>") + 2:].lstrip()
+    if not head.startswith(b"<osm"):
+        raise ValueError("OSM 提取根元素必须为 <osm>")
 
 
 def mosaic_heightmap(
@@ -228,7 +272,13 @@ def collection(items, **meta):
 
 class OsmMap:
     def __init__(self, path: Path) -> None:
-        root = ElementTree.parse(path).getroot()
+        if path.stat().st_size > MAX_OSM_BYTES:
+            raise ValueError(f"OSM 提取超过 {MAX_OSM_BYTES} 字节上限")
+        payload = path.read_bytes()
+        validate_osm_payload(payload)
+        root = ElementTree.fromstring(payload)
+        if root.tag != "osm":
+            raise ValueError("OSM 提取根元素必须为 <osm>")
         self.node_elements = {e.attrib["id"]: e for e in root.findall("node")}
         self.nodes = {key: (float(e.attrib["lon"]), float(e.attrib["lat"])) for key, e in self.node_elements.items()}
         self.ways = {e.attrib["id"]: e for e in root.findall("way")}
@@ -587,16 +637,157 @@ def self_check(output: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def fetch(url: str, target: Path) -> bytes:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=300) as response:
-        payload = response.read()
-    target.write_bytes(payload)
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """拒绝任何 HTTP 重定向：最终来源必须就是固定模板给出的 HTTPS 地址。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib 接口
+        raise urllib.error.HTTPError(req.full_url, code, f"拒绝重定向到 {newurl}", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirect)
+
+
+def check_source_url(url: str) -> None:
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ALLOWED_SOURCE_HOSTS or parts.username or parts.port:
+        raise ValueError(f"源数据地址必须为固定 HTTPS 主机 {sorted(ALLOWED_SOURCE_HOSTS)}：{url}")
+
+
+def download(url: str, limit: int) -> bytes:
+    """按固定来源下载并限制响应字节数（Content-Length 与实际读取均受限）。"""
+    check_source_url(url)
+    request = urllib.request.Request(url, headers=USER_AGENT)
+    with _OPENER.open(request, timeout=DOWNLOAD_TIMEOUT_S) as response:
+        check_source_url(response.geturl())
+        declared = response.headers.get("Content-Length")
+        if declared is not None and int(declared) > limit:
+            raise ValueError(f"{url} 声明大小 {declared} 字节超过 {limit} 字节上限")
+        chunks, total = [], 0
+        while chunk := response.read(1 << 20):
+            total += len(chunk)
+            if total > limit:
+                raise ValueError(f"{url} 响应超过 {limit} 字节上限")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@dataclass(frozen=True)
+class SourceKind:
+    limit: int
+    validate: object  # Callable[[bytes], object]
+
+
+OSM_SOURCE = SourceKind(MAX_OSM_BYTES, validate_osm_payload)
+HGT_SOURCE = SourceKind(MAX_HGT_GZ_BYTES, decode_hgt)
+
+
+def verify_source(payload: bytes, kind: SourceKind, name: str, pinned: dict[str, str]) -> None:
+    """先确认格式与规模，再按 spec.source_sha256 固定摘要（若提供）核验输入。"""
+    if len(payload) > kind.limit:
+        raise ValueError(f"{name} 超过 {kind.limit} 字节上限")
+    kind.validate(payload)
+    expected = pinned.get(name)
+    if expected is not None and sha256(payload).hexdigest() != expected.lower():
+        raise ValueError(f"{name} SHA-256 与 spec.source_sha256 固定值不符")
+
+
+def acquire(url: str, path: Path, kind: SourceKind, pinned: dict[str, str], *, allow_download: bool) -> bytes:
+    """读取缓存或下载源数据：校验通过后才以原子替换写入缓存，缓存文件同样每次复核。"""
+    if path.is_symlink():
+        raise ValueError(f"拒绝读取符号链接缓存 {path}")
+    if path.is_file():
+        if path.stat().st_size > kind.limit:
+            raise ValueError(f"{path.name} 超过 {kind.limit} 字节上限")
+        payload = path.read_bytes()
+        verify_source(payload, kind, path.name, pinned)
+        return payload
+    if not allow_download:
+        raise FileNotFoundError(f"缺少源数据 {path}，可加 --download 自动获取")
+    payload = download(url, kind.limit)
+    verify_source(payload, kind, path.name, pinned)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    partial.write_bytes(payload)
+    os.replace(partial, path)
     return payload
 
 
 def sha256_file(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
+
+
+def _reject_links(path: Path, stop: Path) -> None:
+    """路径自身及其到 stop 之间的每一级既有目录都不能是符号链接或目录联接。"""
+    base = stop.resolve()
+    current = path
+    while current != stop and current.parent != current:
+        expected = base / current.relative_to(stop)
+        if current.is_symlink() or (
+            current.exists() and os.path.normcase(str(current.resolve())) != os.path.normcase(str(expected))
+        ):
+            raise ValueError(f"拒绝经由符号链接/联接写入：{current}")
+        current = current.parent
+
+
+def contained_dir(relative: str, root: Path, label: str) -> Path:
+    """spec 中的相对目录必须解析为 root 的严格子目录，且途经路径不含链接。"""
+    candidate = Path(relative)
+    if candidate.is_absolute() or candidate.drive or ".." in candidate.parts:
+        raise ValueError(f"{label} 必须是 {root.name}/ 下的相对路径：{relative}")
+    path = PROJECT_DIR / candidate
+    root_resolved = root.resolve()
+    resolved = path.resolve()
+    if resolved == root_resolved or not resolved.is_relative_to(root_resolved):
+        raise ValueError(f"{label} 必须位于 {root.relative_to(PROJECT_DIR)}/ 的子目录：{relative}")
+    _reject_links(path, PROJECT_DIR)
+    return path
+
+
+def check_output_target(target: Path) -> Path:
+    """产物目录只能是空目录、不存在或仅含构建器自身产物的目录，且不得覆盖仓库关键目录。"""
+    if target.is_symlink():
+        raise ValueError(f"拒绝写入符号链接产物目录：{target}")
+    resolved = target.resolve()
+    project = PROJECT_DIR.resolve()
+    if resolved == resolved.parent or project.is_relative_to(resolved) or resolved in (OUTPUT_ROOT.resolve(), CACHE_ROOT.resolve()):
+        raise ValueError(f"拒绝以项目根、其祖先或产物/缓存根作为产物目录：{resolved}")
+    for name in PROTECTED_DIRS:
+        if resolved.is_relative_to((project / name).resolve()):
+            raise ValueError(f"拒绝写入受保护目录：{resolved}")
+    if resolved.exists():
+        if not resolved.is_dir():
+            raise ValueError(f"产物路径不是目录：{resolved}")
+        unknown = sorted(child.name for child in resolved.iterdir()
+                         if child.is_dir() or child.is_symlink() or child.name not in MANAGED_OUTPUTS)
+        if unknown:
+            raise ValueError(f"拒绝覆盖含未识别内容的目录 {resolved}：{unknown[:5]}")
+    return resolved
+
+
+def publish(staging_dir: Path, target: Path) -> None:
+    """整体发布产物集：同级暂存目录写齐后与旧目录原子换位，失败时还原旧目录。"""
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    incoming = Path(tempfile.mkdtemp(prefix=f".{target.name}.incoming-", dir=parent))
+    backup = None
+    try:
+        for child in staging_dir.iterdir():
+            shutil.copy2(child, incoming / child.name)
+        if target.exists():
+            backup = parent / f".{target.name}.previous-{incoming.name.rsplit('-', 1)[-1]}"
+            os.replace(target, backup)
+        try:
+            os.replace(incoming, target)
+        except OSError:
+            if backup is not None:
+                os.replace(backup, target)
+                backup = None
+            raise
+    finally:
+        if incoming.exists():
+            shutil.rmtree(incoming)
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup)
 
 
 def build(spec_path: Path, *, download: bool = False, output: Path | None = None, check: bool = True) -> dict:
@@ -605,25 +796,23 @@ def build(spec_path: Path, *, download: bool = False, output: Path | None = None
     scene_spec["files"] = dict(OUTPUT_FILES)
     manifest = SceneManifest.model_validate(scene_spec)
     bbox = manifest.bounds.as_tuple
-    cache = PROJECT_DIR / spec.get("cache_dir", f"third_party/{manifest.id}_sources")
-    target = PROJECT_DIR / spec["output"] if output is None else output
+    cache = contained_dir(spec.get("cache_dir", f"third_party/{manifest.id}_sources"), CACHE_ROOT, "cache_dir")
+    target = contained_dir(spec["output"], OUTPUT_ROOT, "output") if output is None else output
+    check_output_target(target)
+    pinned = {str(key): str(value) for key, value in spec.get("source_sha256", {}).items()}
+
+    dem_bbox = (bbox[0] - .002, bbox[1] - .002, bbox[2] + .002, bbox[3] + .002)
+    tile_specs = skadi_tiles(dem_bbox)
+    if len(tile_specs) > MAX_TILES:
+        raise ValueError(f"覆盖范围需要 {len(tile_specs)} 块 Skadi 瓦片，超过 {MAX_TILES} 块上限")
 
     osm_path = cache / "map.osm"
     osm_url = OSM_MAP_URL.format(w=bbox[0] - .0004, s=bbox[1] - .0004, e=bbox[2] + .0004, n=bbox[3] + .0004)
-    if not osm_path.is_file():
-        if not download:
-            raise FileNotFoundError(f"缺少 OSM 提取 {osm_path}，可加 --download 自动获取")
-        fetch(osm_url, osm_path)
-    dem_bbox = (bbox[0] - .002, bbox[1] - .002, bbox[2] + .002, bbox[3] + .002)
+    acquire(osm_url, osm_path, OSM_SOURCE, pinned, allow_download=download)
     tiles, dem_urls = {}, []
-    for _, _, name in skadi_tiles(dem_bbox):
+    for _, _, name in tile_specs:
         url = SKADI_URL.format(folder=name[:3], name=name)
-        path = cache / f"{name}.hgt.gz"
-        if not path.is_file():
-            if not download:
-                raise FileNotFoundError(f"缺少 Skadi 瓦片 {path}，可加 --download 自动获取")
-            fetch(url, path)
-        tiles[name] = path.read_bytes()
+        tiles[name] = acquire(url, cache / f"{name}.hgt.gz", HGT_SOURCE, pinned, allow_download=download)
         dem_urls.append(url)
 
     frame = LocalENU(manifest.origin.lon, manifest.origin.lat)
@@ -644,21 +833,22 @@ def build(spec_path: Path, *, download: bool = False, output: Path | None = None
         OUTPUT_FILES["terrain"]: json.dumps(terrain_json, separators=(",", ":")) + "\n",
         "scene.json": json.dumps(manifest.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n",
     }
+    sources = [(osm_url, sha256_file(osm_path))]
+    sources += [(url, sha256(tiles[name]).hexdigest()) for url, (_, _, name) in zip(dem_urls, tile_specs, strict=True)]
     with tempfile.TemporaryDirectory() as staging:
         staging_dir = Path(staging)
         for filename, contents in products.items():
             (staging_dir / filename).write_text(contents, encoding="utf-8", newline="\n")
         report = self_check(staging_dir) if check else {}
-        target.mkdir(parents=True, exist_ok=True)
-        for filename in products:
-            shutil.copy2(staging_dir / filename, target / filename)
-    report.update({
-        "buildings": len(buildings), "zones": len(zones),
-        "sha256": {name: sha256_file(target / name) for name in products},
-    })
-    sources = [(osm_url, sha256_file(osm_path))]
-    sources += [(url, sha256_file(cache / f"{name}.hgt.gz")) for url, (_, _, name) in zip(dem_urls, skadi_tiles(dem_bbox))]
-    (target / ATTRIBUTION_FILE).write_text(attribution(manifest, sources, report), encoding="utf-8", newline="\n")
+        report.update({
+            "buildings": len(buildings), "zones": len(zones),
+            "sha256": {name: sha256_file(staging_dir / name) for name in products},
+        })
+        (staging_dir / ATTRIBUTION_FILE).write_text(
+            attribution(manifest, sources, report), encoding="utf-8", newline="\n")
+        # 发布前再核一次：自检耗时期间目标目录可能被替换为链接或写入他人数据。
+        check_output_target(target)
+        publish(staging_dir, target)
     return report
 
 
@@ -672,6 +862,7 @@ def attribution(manifest: SceneManifest, sources: list[tuple[str, str]], report:
         "- 建筑轮廓、路网与地标衍生自 OpenStreetMap，© OpenStreetMap contributors，按 "
         "[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。",
         "- 地形取自 Mapzen Terrain Tiles（AWS Open Data）Skadi 瓦片，高程源为 NASA SRTM（EGM96），"
+        "SRTM courtesy of the U.S. Geological Survey（由美国地质调查局 USGS 提供），"
         "[数据来源说明](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。",
         "- 起降坪与电子围栏为依据实景地物放置的仿真规则，不代表真实运行授权。",
         "",

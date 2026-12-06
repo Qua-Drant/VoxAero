@@ -101,7 +101,8 @@ class SceneRegistry:
         if scenes_dir is not None and Path(scenes_dir).is_dir():
             for child in sorted(Path(scenes_dir).iterdir()):
                 manifest_path = child / MANIFEST_FILENAME
-                if not child.is_dir() or not manifest_path.is_file():
+                # 点号开头目录为构建器原子发布用的暂存/备份目录，不注册为示范区。
+                if child.name.startswith(".") or not child.is_dir() or not manifest_path.is_file():
                     continue
                 manifest = SceneManifest.model_validate_json(manifest_path.read_bytes())
                 # 与默认场景或先注册场景同名时保留先注册者，避免标识冲突。

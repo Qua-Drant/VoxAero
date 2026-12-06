@@ -1,6 +1,9 @@
 {
   "output": "scenes/sysu_south",
   "cache_dir": "third_party/sysu_south_sources",
+  "source_sha256": {
+    "N23E113.hgt.gz": "1e3aa02d34d4f73f099a39a647ad6a09579e12208c0036f995e5ed73291403a2"
+  },
   "scene": {
     "schema_version": 1,
     "id": "sysu_south",
