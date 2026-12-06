@@ -17,12 +17,27 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Check frontend JS syntax and forbid root-relative paths
+        run: |
+          for file in frontend/js/*.js; do
+            node --check "$file"
+          done
+          if grep -rnE '(^|[^.[:alnum:]_/])/(assets|css|js|api)/' frontend/; then
+            echo "::error::Root-relative paths (/assets/, /css/, /js/, /api/) are forbidden in frontend/"
+            exit 1
+          fi
 
       # Python 3.11 matches the local conda env `VoxAero`
       # (AGENTS.md: conda create -n VoxAero python=3.11).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -37,4 +52,4 @@ jobs:
           python -m pip freeze
 
       - name: Run pytest
-        run: python -m pytest -q
+        run: python -m pytest -q -W error::DeprecationWarning

@@ -6,6 +6,8 @@ const PRESETS = {
   delivery: "中午高峰配送：将餐食从信息学部食堂送至测国重楼顶，避开图书馆静谧区",
   inspection: "夜间高空安防巡检：从信息学部起飞，沿 60–90m 巡检层前往图书馆西侧巡检点",
   emergency: "应急航线演示：从 VP02 沿 60–90m 巡检层前往 VP03",
+  disambiguation: "从珞瑜门到青年宿舍楼",
+  airspace: "核验图书馆静谧区是否禁飞",
 };
 const RESPONSE_LABELS = {
   choose_endpoints: "已生成候选", needs_spatial_location: "请补充地点", airspace_report: "空域核验",
@@ -104,16 +106,20 @@ export class AgentUI {
     this.dispatch = dispatch;
     this.panel = this.form.closest(".dispatch");
     this.feedback = document.getElementById("dispatch-status");
+    this.offlineGuide = document.getElementById("offline-guide");
+    this.offlineMode = false;
     this.submit = this.form.querySelector("#submit");
     this.clear = document.getElementById("clear-clarification");
     this.clear.addEventListener("click", clearClarification);
     this.presets = [...document.querySelectorAll("[data-preset]")];
+    this.welcomeExamples = [...this.guide.querySelectorAll("[data-welcome-example]")];
     this.missionNumber = 0;
     for (const button of this.presets) {
       button.addEventListener("click", () => {
         const preset = button.dataset.preset;
-        this.setInput(PRESETS[preset]);
-        dispatch(this.input.value, { newTask: true, autoPlay: preset === "emergency" });
+        const query = PRESETS[preset];
+        if (!this.offlineMode) this.setInput(query);
+        dispatch(query, { newTask: true, autoPlay: preset === "emergency" });
       });
     }
     this.form.addEventListener("submit", (event) => {
@@ -136,13 +142,33 @@ export class AgentUI {
         if (!event.repeat && !this.submit.disabled) this.form.requestSubmit(this.submit);
       }
     });
-    for (const button of this.guide.querySelectorAll("[data-welcome-example]")) {
+    for (const button of this.welcomeExamples) {
       button.addEventListener("click", () => {
+        const query = PRESETS[button.dataset.welcomeExample];
         this.clear.click();
-        this.setInput(PRESETS[button.dataset.welcomeExample]);
+        if (this.offlineMode) {
+          this.showGuide(false);
+          dispatch(query, { newTask: true });
+          return;
+        }
+        this.setInput(query);
         this.showGuide(false);
         this.input.focus();
       });
+    }
+  }
+
+  setOfflinePreview(offline) {
+    this.offlineMode = Boolean(offline);
+    if (this.offlineGuide) this.offlineGuide.hidden = !this.offlineMode;
+    this.input.readOnly = this.offlineMode;
+    this.input.disabled = this.offlineMode;
+    if (this.offlineMode) {
+      this.input.value = "";
+      this.input.rows = 1;
+      this.input.placeholder = "离线预览已禁用自由输入 · 请点击上方预设或导播";
+      this.submit.disabled = true;
+      this.setMode("static_preview");
     }
   }
 
@@ -315,7 +341,13 @@ export class AgentUI {
       button.textContent = "地图点选";
       button.id = "clarification-map-pick";
       button.setAttribute("aria-pressed", "false");
-      button.addEventListener("click", () => this.pickClarification(question.label));
+      if (this.offlineMode) {
+        button.disabled = true;
+        button.dataset.offlineDisabled = "true";
+        button.title = "离线导播预览已禁用地图点选，请点击上方候选入口；本地启动后端可任意点选。";
+      } else {
+        button.addEventListener("click", () => this.pickClarification(question.label));
+      }
       actions.push(button);
     }
     this.clarificationActions.replaceChildren(...actions);
@@ -327,8 +359,10 @@ export class AgentUI {
   setClarification(active, question) {
     this.clear.hidden = !active;
     document.getElementById("submit-label").textContent = active ? "提交补答" : "规划航线";
-    this.input.placeholder = question ? `回复${question.label}的方位或附近地标`
-      : active ? "例如：食堂" : "例如：从 VP01 巡检至 VP04";
+    if (!this.offlineMode) {
+      this.input.placeholder = question ? `回复${question.label}的方位或附近地标`
+        : active ? "例如：食堂" : "例如：从 VP01 巡检至 VP04";
+    }
     if (!question) {
       this.clarification.hidden = true;
       this.clarificationActions.replaceChildren();
@@ -342,19 +376,28 @@ export class AgentUI {
       const submitLabel = document.getElementById("submit-label");
       if (submitLabel.textContent !== label) submitLabel.textContent = label;
     }
-    this.submit.disabled = !available;
+    this.submit.disabled = this.offlineMode || !available;
     this.clear.disabled = !available;
-    for (const button of this.clarificationActions.querySelectorAll("button")) button.disabled = !available;
+    for (const button of this.clarificationActions.querySelectorAll("button")) {
+      button.disabled = Boolean(button.dataset.offlineDisabled) || !available;
+    }
     for (const button of this.presets) button.disabled = !available;
+    for (const button of this.welcomeExamples) button.disabled = !available;
   }
 
   setMode(mode) {
-    this.mode.textContent = { live_llm: "模型模式", fallback_mock: "本地规则" }[mode] ?? "服务离线";
+    const effective = this.offlineMode ? "static_preview" : mode;
+    this.mode.textContent = {
+      live_llm: "模型模式",
+      fallback_mock: "本地规则",
+      static_preview: "离线导播预览",
+    }[effective] ?? "服务离线";
     this.mode.title = {
       live_llm: "已接入 OpenAI 兼容模型执行函数调用，异常或校验失败时自动降级本地规则。",
       fallback_mock: "免 API Key 本地确定性规则已就绪，支持完整多轮消歧、3D A* 避障与应急重规划；配置 .env 可启用大模型语义模式。",
-    }[mode] ?? "未能连接本机服务，请确认后端已启动。";
-    this.mode.dataset.tone = mode ? "normal" : "error";
+      static_preview: "当前为免后端 GitHub Pages 离线导播预览（预导出真实 3D A* 快照）；本地运行后端可解锁自由输入与地图选点。",
+    }[effective] ?? "未能连接本机服务，请确认后端已启动。";
+    this.mode.dataset.tone = effective === "static_preview" ? "vector" : (effective ? "normal" : "error");
   }
 
   status(message, error = false) {
@@ -410,8 +453,8 @@ export class AgentUI {
       ? `${Math.round(kpis.compliance_percent)}% · 校验 ${zoneNames.size + (result.temporary_nofly_zone ? 1 : 0)} 区` : "未通过";
     part("clearance").textContent = kpis.min_clearance_m == null ? "—" : `≥ ${(Math.floor(kpis.min_clearance_m * 10) / 10).toFixed(1)} m`;
     part("clearance").title = "规划航段距最近建筑或电子围栏的最小物理净空";
-    part("source").textContent = !intent ? "本地应急规划" : result.model_fallback ? "本地规则兜底"
-      : result.mode === "live_llm" ? "模型识别" : "本地规则";
+    part("source").textContent = !intent ? "本地应急规划" : this.offlineMode ? "本地规则（快照）"
+      : result.model_fallback ? "本地规则兜底" : result.mode === "live_llm" ? "模型识别" : "本地规则";
     renderAirspaceCheck(part("airspace"), result.airspace_check);
     part("kpis").textContent = `规划航程 ${decimal(kpis.distance_m)} m · 预计 ${decimal(kpis.estimated_seconds)} s`;
   }

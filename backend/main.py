@@ -37,7 +37,7 @@ def create_app(
     @app.middleware("http")
     async def revalidate_frontend(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith(("/js/", "/css/")):
+        if request.url.path in {"/", "/runtime-config.json"} or request.url.path.startswith(("/js/", "/css/")):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -51,6 +51,10 @@ def create_app(
                 **({"temporary_nofly_zone": exc.hazard.model_dump(mode="json")} if exc.hazard else {}),
             },
         )
+
+    @app.get("/runtime-config.json")
+    def runtime_config() -> dict[str, str]:
+        return {"mode": "online", "apiBase": "api"}
 
     @app.get("/api/health")
     def health(request: Request) -> dict[str, str]:

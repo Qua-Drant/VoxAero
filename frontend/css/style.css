@@ -55,6 +55,7 @@ details:not([open]) > summary .chevron { rotate: -90deg; }
 .header-end { justify-content: end; gap: 12px; }
 .system-status { color: var(--text-muted); gap: 7px; border-right: 1px solid var(--border-hairline); padding-right: 12px; font-size: var(--font-label); }
 .system-status[data-ready] .status-dot { color: var(--accent-nominal); width: 6px; height: 6px; animation: live 3s ease-out infinite; }
+.system-status[data-offline] .status-dot { color: var(--accent-vector); width: 6px; height: 6px; animation: none; }
 .system-status time { color: var(--text-secondary); margin-left: 6px; }
 @keyframes live { 50% { box-shadow: 0 0 0 3px rgb(52 211 153 / .14); } }
 .emergency { position: relative; }
@@ -390,6 +391,14 @@ body[data-view="fpv"] .director-banner {
 .presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
 .presets button { min-width: 0; height: 32px; gap: 4px; padding: 0 4px; font-size: var(--font-small); }
 .presets .icon { color: var(--text-muted); height: 13px; width: 13px; }
+.offline-guide { display: grid; gap: 3px; margin-top: 2px; padding: 5px 7px; background: rgb(56 189 248 / .07); border: 1px solid rgb(56 189 248 / .30); border-radius: var(--radius-control); color: var(--text-secondary); font-size: .65rem; line-height: 1.38; }
+.offline-guide strong { color: #bae6fd; font-weight: 660; }
+.offline-guide code { display: block; padding: 2px 5px; background: var(--surface-well); border: 1px solid var(--border-hairline); border-radius: var(--radius-badge); color: var(--text-primary); font-size: .625rem; white-space: normal; overflow-wrap: anywhere; user-select: all; }
+body[data-offline-preview] .dispatch-prompt { display: none; }
+body[data-offline-preview] #spatial-input { display: none; }
+body[data-offline-preview] #query { height: 28px; padding: 4px 8px; font-size: var(--font-label); overflow: hidden; color: var(--text-muted); cursor: not-allowed; }
+body[data-offline-preview] #submit { height: 28px; min-width: 92px; font-size: var(--font-label); }
+body[data-offline-preview] #dispatch-shortcuts { display: none; }
 #dispatch-form { display: grid; gap: 6px; margin-top: 4px; }
 .dispatch-prompt { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
 .dispatch-prompt label { font-weight: 650; font-size: var(--font-small); }
