@@ -26,6 +26,37 @@
 
 围栏可另填 `effective_from` 和 `effective_until`，默认采用快照时段。导入时会将 EGM96 高度换算到场景基准。为让暂停、改航和回放使用同一几何，导入围栏会作为当前仿真的保守限制。查询会说明规则登记时段，路线仅在数据覆盖整个航迹和预计飞行时段时显示「外部空域快照已复核」。数据缺失、格式不符、越界或过期时显示「外部空域待核验」。
 
+## 场景清单 scene.json
+
+`scene.json`（`schema_version: 1`）描述场景的全部地域性配置，后端不再硬编码校区信息：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id`、`name`、`short_name` | 场景标识（字母数字、`_`、`-`）、全称与顶栏短名 |
+| `bounds`、`origin` | WGS84 研究范围与局部 ENU 原点 |
+| `files` | 六类数据文件名，仅允许目录内相对文件名 |
+| `grid`、`ceiling_m` | 体素水平/垂直分辨率与航高上限，总体素数须 ≤ 150,000 |
+| `aliases`、`text_normalizations` | 起降坪/围栏/地标别名与常见错别字规范化（如「珞瑜」→「珞喻」） |
+| `default_departure` | 「从信息学部起飞」这类区域指代对应的默认起降坪 |
+| `ui` | 地名、输入提示、一键预设与五幕导播指令和解说词 |
+
+没有 `scene.json` 的目录仍可加载：旧版 `whu_*` 文件名沿用武大默认语义，中性文件名（`buildings.geojson` 等）自动推导范围、原点和起降坪别名。
+
+## 多区域示范区
+
+`scenes/<scene_id>/` 下每个含 `scene.json` 的目录会注册为扩展示范区，与默认场景独立持有空域、会话和 `scene_version`，不影响 `data/` 与原测试。当前收录中山大学广州校区南校园（`scenes/sysu_south/`），数据署名与 SHA-256 见该目录 `ATTRIBUTION.md`。
+
+- 选址依据：只读对比 OSM，南校园建筑 590 栋（含高度/楼层 165 栋）、命名地标密集、地形平坦；珠海校区同口径 92 栋（10 栋），且依山地形落差大。
+- 城区 SRTM 在河面和空洞处有孤立负值，构建器以裁切网格 1% 分位为模型基准并把更低噪声截平，避免整体抬高相对高程。南校园的 SRTM 含树冠与建筑表面信号，地形读数仅用于仿真。
+
+新示范区写一份 spec（参考 `scenes/specs/sysu_south.json`：`scene` 清单、`nofly_zones` 与 `vertiports` 的 OSM 锚点），再运行通用构建器。首次构建加 `--download` 获取 OSM 提取与覆盖范围的 Skadi 瓦片（跨整数经纬度时自动拼接）到 `third_party/<id>_sources/`：
+
+```powershell
+conda run -n VoxAero python -m scripts.build_scene --spec scenes/specs/sysu_south.json --download
+```
+
+构建在临时目录完成自检后才写入输出目录：体素预算、起降坪贴地或屋顶同源、双航层垂直接入、全部起降坪有序点对双航层 3D A* 零碰撞且单次 < 500 ms。
+
 ## 重建
 
 从资产的 `source` 地址取得源 OSM XML 和压缩 HGT。先写到临时目录并验收，再替换正式场景文件。地形和建筑的缓存会在服务启动时加载。

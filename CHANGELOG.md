@@ -5,6 +5,14 @@
 ## [Unreleased]
 
 ### 新增（Added）
+- **阶段 B · 多区域场景引擎与中山大学南校园示范区**：
+  - 新增 `SceneManifest`（`scene.json` v1）场景契约：边界/原点/文件名/体素网格/航高上限/别名/文本规范化/默认出发地/界面预设与五幕导播词，契约层强制总体素 ≤ 150,000；武大硬编码全部迁入 `data/scene.json`，无清单目录兼容旧 `whu_*` 与中性文件名。
+  - 新增无全局竞争的 `SceneRegistry`：默认场景（`data/` 或 `VOXAERO_SCENE_DIR`）+ `scenes/*/` 懒加载，每场景独立空域、智能体、会话存储与 `scene_version`；新增 `GET /api/scenes`，`GET /api/layers/all?scene=<id>`，各 POST 接口支持可选 `scene_id`（未知场景 `404`）。
+  - 新增 `scripts/build_scene.py --spec`：按任意经纬度范围推导并拼接跨整数经纬度 Skadi HGT 瓦片，城区 SRTM 以 1% 分位为模型基准，构建尾声自检体素预算、起降坪高程同源与双航层接入、全部起降坪有序点对双航层 3D A* 零碰撞且单次 < 500 ms，并生成含 ODbL/SRTM 署名与 SHA-256 的 `ATTRIBUTION.md`；`build_whu_scene.py` 保留为武大兼容入口。
+  - 新增 `scenes/sysu_south/` 中山大学广州校区南校园（康乐园）1.2 × 1.0 km 实景示范区：316 栋 OSM 建筑、8 处起降坪（含熊德龙活动中心楼顶）、3 处围栏、专属别名/预设/「中山楼消歧」与五幕导播词。
+  - 前端顶栏校区标题改为场景切换控件：切换时停机、退出导播与回放、清空会话与选点，原地替换同一 `Cesium.Viewer` 的地形、数据源与 ENU 坐标架（不重建 WebGL 上下文），并按 `scene.ui` 刷新标题、预设与导播词；支持 `?scene=<id>` 直达。
+  - `export_static_demo.py` 导出全部注册场景（默认场景沿用 `demo-data/` 根路径，其余写入 `demo-data/<id>/`，索引 `demo-data/scenes.json`），`/VoxAero/` 离线预览同样支持武大 ⇄ 中大双场景导播/预设/消歧/应急。
+  - `evaluate_dispatch.py` 新增 `--scene`，中大 30 用例与武大一一对照。
 - **免后端 GitHub Pages 3D 离线导播预览**：
   - 新增 `frontend/js/api_client.js`，按相对路径读取构建产物 `runtime-config.json` 自动切换在线 FastAPI 后端模式与静态离线导播模式，保持本地无配置开发体验不变。
   - 新增 `scripts/export_static_demo.py`，免 LLM API Key 调用真实 `create_app(LLMSettings())` 确定性引擎导出 `layers.json` 与 `scenarios.json`（覆盖五幕自动导播、配送/巡检/应急/动态选址/多点比选预设、「珞瑜门」多轮同名消歧及候选确认、固定巡航检查点上的阵风绕飞与低电量备降重规划）。

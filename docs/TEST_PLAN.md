@@ -17,6 +17,8 @@ conda run --no-capture-output -n VoxAero pytest -q -s
 conda run --no-capture-output -n VoxAero pytest -q tests/test_spatial_dispatch.py
 conda run --no-capture-output -n VoxAero pytest -q -s tests/test_real_scene.py -k real_scene_performance
 conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --local-only
+conda run --no-capture-output -n VoxAero pytest -q -s tests/test_sysu_scene.py tests/test_multi_scene.py
+conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --local-only --scene sysu_south
 ```
 
 自动化测试使用本地规则和模型接口替身，可在没有模型密钥的环境复跑。配置 `.env` 启用真实模型后，可运行 `conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --output eval.json` 执行本地规则与真实大模型 30 用例对照评测。
@@ -41,6 +43,9 @@ conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --l
 | A14 | 16 个实景起降坪的有向点对、两类航层，以及 5 次动态绕飞 | 485 次均得到非空航线，单次三维规划耗时低于 500 ms | [实景](../tests/test_real_scene.py) |
 | A15 | 航迹贴边防擦碰抽稀、起降坪补答桥接空间地标、SessionStore LRU+TTL、多方案目标高亮 | 净空权重控制与防擦碰生效；补答跨模式保留约束；会话超时与容量淘汰符合契约；候选航线正确标注最短耗时/最大净空/低能耗 | [算法与接口](../tests/test_planner_and_api.py)、[空间调度](../tests/test_spatial_dispatch.py) |
 | A16 | 免后端静态预览包导出、前端相对路径门禁、巡航检查点应急重规划对齐 | 前端零 `/assets/` `/css/` `/js/` 绝对根路径；免 API Key 导出全部预设、珞瑜门双分支消歧、候选确认及阵风绕飞/低电量备降快照，检查点首航点坐标零突跳 | [静态导出](../tests/test_static_export.py) |
+| A17 | 场景清单契约、无清单目录兼容、双场景会话隔离、未知场景 404 | 体素超限与路径穿越被拒绝；旧 `whu_*` 与中性文件名目录照常加载；跨场景令牌与 `scene_version` 互不通用 | [多场景](../tests/test_multi_scene.py) |
+| A18 | 中大南校园构建产物、署名哈希、8 起降坪全点对、预设/消歧/应急、瓦片推导与拼接 | 清单与 spec 一致、产物 SHA-256 与 `ATTRIBUTION.md` 一致；112 次规划零碰撞且单次 < 500 ms；预设规划合规，「中山楼」消歧可确认；阵风/临时禁飞改航与低电量备降通过；跨整数经纬度瓦片推导与共享边拼接正确 | [中大示范区](../tests/test_sysu_scene.py) |
+| A19 | 多场景静态预览包 | 默认场景保持 v1.0.0 路径与 `runtime-config.json`；`demo-data/scenes.json` 索引全部场景，中大剧本覆盖全部预设与导播并含阵风/低电量检查点 | [静态导出](../tests/test_static_export.py) |
 
 ## 浏览器验收
 
@@ -65,10 +70,18 @@ conda run -n VoxAero uvicorn backend.main:app --port 8001
 | B09 | 开启「随机应急演练」，点击「应急演示」，播放至巡航结束 | 符合触发条件时在巡航中出现一次随机事件。任务记录呈现触发和后续结果 |
 | B10 | 飞行中切换「第三人称跟随」和「第一人称」。再切回全局，飞行完成后展开「最近任务记录」，点击「打开回放」，拖动底部时间轴 | 跟随与第一人称画面随飞行更新。第一人称提供航道引导和遥测。历史事件可定位，回放由底部时间轴驱动 |
 | B11 | 点击快捷演示栏「一键导播」，观察五幕自动流程；任意时刻手动切换视角或点击控制按钮 | 自动依次完成多方案比选、爬升跟随、FPV AR-HUD 巡航、阵风临时禁飞绕飞对比、靶标进近与任务复盘；手动操作可随时平滑接管 |
+| B12 | 顶栏校区名下拉切换至「中山大学 · 南校园」，再切回武大，反复数次；飞行中或导播中直接切换 | 原 Cesium 画布不重建；切换后停机、退出导播与回放、清空调度记录与选点，标题、预设（「中山楼消歧」）和导播词随场景更新，地址栏带 `?scene=`，刷新后保持所选场景。`/VoxAero/` 离线预览同样可切换并完成导播、预设、消歧与应急，零 404 与控制台报错 |
 
 浏览器记录建议写明输入原文、选中的地点、运行模式、预期与实测结果。B03、B07、B08 与 B11 适合优先验证本版本的端到端体验。
 
 ## 最近验证
+
+### 2026-12-06（阶段 B 多区域与中大南校园示范区，Conda `VoxAero` Python 3.11）
+
+- **全量回归测试**：`111 passed`（`-W error::DeprecationWarning`，零弃用告警），含多场景注册、无清单兼容、中大全部起降坪点对双航层 < 500 ms 与静态双场景导出。
+- **中大构建自检**：8 处起降坪有序点对 × 双航层共 112 次 3D A* 零碰撞，单次最大约 150 ms；体素 36,850（预算 150,000）。
+- **本地规则评测**：武大、中大各 30 用例均 28/30，未命中项均为同一对口语巡检句式。
+- **无头浏览器（Chrome swiftshader）**：在线 FastAPI 与 `/VoxAero/` 静态离线双模各两轮武大 ⇄ 中大切换，五幕导播（含第 4 幕改航）、同名消歧确认、阵风绕飞、低电量备降、飞行中切换复位与 `?scene=` 直达全部通过，同源 4xx、控制台错误与页面异常均为 0，Cesium 画布未重建。
 
 ### 2026-11-27（主干终审版本，基于 `28b6639` 之后收敛，Conda `VoxAero` Python 3.11）
 

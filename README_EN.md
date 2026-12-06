@@ -4,7 +4,7 @@
 
 <h1 align="center">VoxAero</h1>
 
-<p align="center">Voxel-Based 3D Low-Altitude Navigation &amp; Spatial Agent Digital Twin Dispatch Platform<br>First Real-World Campus Scene: Wuhan University Information Sciences Campus (463 OSM Buildings + SRTM Terrain)</p>
+<p align="center">Voxel-Based 3D Low-Altitude Navigation &amp; Spatial Agent Digital Twin Dispatch Platform<br>Real-World Demonstration Zones: Wuhan University Information Sciences Campus (463 OSM buildings) · Sun Yat-sen University Guangzhou South Campus (316 OSM buildings), both with SRTM terrain and one-click switching</p>
 
 <p align="center">
   <a href="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml"><img src="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -18,7 +18,7 @@
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white">
   <img alt="CesiumJS Zero-Build" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
-  <a href="docs/TEST_PLAN.md"><img alt="pytest 70 passed" src="https://img.shields.io/badge/Tests-70%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
+  <a href="docs/TEST_PLAN.md"><img alt="pytest 111 passed" src="https://img.shields.io/badge/Tests-111%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="Real-Scene 3D A* 17.15 ms avg" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
 </p>
@@ -111,6 +111,7 @@ Explore the full 3D digital twin directly in your browser without installing Pyt
 - **Real-Engine Deterministic Snapshots**: During CI build, [`scripts/export_static_demo.py`](scripts/export_static_demo.py) runs `create_app(LLMSettings())` in-process to precompute `layers.json` and `scenarios.json` with zero backend exposure and zero API keys.
 - **Full Showcase Coverage**: Clearly badged as **`离线导播预览` (Offline Director Preview)**, supporting the **5-Act Auto-Director**, **delivery / inspection / emergency / dynamic siting / multi-route comparison presets**, **twin-gate (`珞瑜门`) multi-turn disambiguation**, and **checkpoint-aligned mid-cruise wind-gust detours & low-battery diversions** (plus timeline replay).
 - **Silent Tile Fallback & Attribution**: If online OSM raster tiles are unreachable, CesiumJS silently degrades to a dark globe + SRTM terrain + 463 extruded buildings + auto-enabled OSM road vectors while preserving full **ODbL / NASA SRTM / SIL OFL** attributions.
+- **WHU ⇄ SYSU Dual Scenes**: The campus title in the top bar is a scene switcher; the offline preview also bundles the Sun Yat-sen University South Campus layers, presets, the "中山楼" disambiguation, the 5-Act Director and emergency checkpoints (indexed by `demo-data/scenes.json`).
 - **Scope Boundary**: Free-text prompt entry and arbitrary map point-picking are disabled in offline preview mode; launch the local FastAPI backend below ([Quick Start](#quick-start-zero-api-key-ready)) to unlock unrestricted natural-language dispatch, custom map picking, and live LLM Function Calling.
 
 You can also export and serve the exact `/VoxAero/` static preview bundle locally:
@@ -192,10 +193,11 @@ Every test and benchmark runs locally without an API key. See [docs/TEST_PLAN.md
 
 | Benchmark / Suite | Measured Result (Current `main`) | Notes / Historical Baseline |
 | --- | --- | --- |
-| **Pytest Regression Suite** | **70 / 70 passed** (`-W error::DeprecationWarning`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget, LRU/TTL sessions & static bundle export (`f23fb45` baseline: 63 passed) |
+| **Pytest Regression Suite** | **111 / 111 passed** (`-W error::DeprecationWarning`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget, LRU/TTL sessions & static bundle export, multi-scene registry & SYSU scene (`f23fb45` baseline: 63 passed) |
 | **WHU Real-Scene 3D A\* Benchmark** | **485 runs · 17.15 ms avg** (max `98.05 ms`) | All 16×15 ordered vertiport pairs × 2 corridors + 5 dynamic detours; well under the `500 ms` budget (`f23fb45` baseline: `22.09 ms`) |
+| **SYSU South Campus All-Pairs 3D A\*** | **112 runs, zero collisions, every run < 500 ms** (same gate in build self-check & `pytest`) | 8 vertiports × all ordered pairs × 2 corridors; timings via `pytest -s tests/test_sysu_scene.py` |
 | **Controlled Mock Scene Benchmark** | **65 runs · 14.26 ms avg** (max `65.65 ms`) | Exhaustive synthetic geometry & stacked restriction checks |
-| **30-Case Dispatch Eval (`evaluate_dispatch.py`)** | Local **28/30** · `qwen-flash` **30/30** | 6 non-dispatch queries intercepted locally at zero token cost; 24 model calls with `0` fallbacks (`795.28 ms` avg) |
+| **30-Case Dispatch Eval (`evaluate_dispatch.py`)** | Local WHU **28/30** · SYSU **28/30** · `qwen-flash` (WHU) **30/30** | 6 non-dispatch queries intercepted locally at zero token cost; 24 model calls with `0` fallbacks (`795.28 ms` avg) |
 
 ```bash
 # Run full 68-test regression suite & 485-run real-scene benchmark
@@ -204,8 +206,9 @@ conda run --no-capture-output -n VoxAero pytest -q -s
 # Run only the 485-run real-scene 3D A* latency benchmark
 conda run --no-capture-output -n VoxAero pytest -q -s tests/test_real_scene.py -k real_scene_performance
 
-# Run 30-case deterministic local dispatch evaluation without an API key
+# Run 30-case deterministic local dispatch evaluation without an API key (WHU by default)
 conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --local-only
+conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --local-only --scene sysu_south
 ```
 
 ---
@@ -224,11 +227,14 @@ conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --l
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/health` | Service metadata (`service: "VoxAero"`) and active engine mode (`live_llm` / `fallback_mock`) |
-| `GET /api/layers/all` | Buildings, vertiports, no-fly zones, roads, landmarks, SRTM terrain, corridor specs & `scene_version` |
+| `GET /api/scenes` | Registered demonstration zones (default scene + `scenes/*/`) with bounds, feature counts & UI config |
+| `GET /api/layers/all?scene=<id>` | Buildings, vertiports, no-fly zones, roads, landmarks, SRTM terrain, corridor specs & `scene_version`; defaults to the default scene |
 | `POST /api/agent/dispatch` | Natural-language mission dispatch, multi-turn disambiguation replies, candidate routes & airspace checks |
 | `POST /api/agent/confirm-candidate` | Deterministically re-verifies selected candidate by `candidate_token` and issues `mission_token` |
 | `POST /api/agent/replan` | Mid-flight temporary NFZ detour or low-battery diversion (enforcing ≥2% arrival reserve) |
 | `POST /api/agent/restart-mission` | Resets dynamic hazards and issues a fresh mission session token for replay/restart |
+
+Every `POST` endpoint accepts an optional `scene_id` (default scene when omitted, `404` for unknown scenes).
 
 ---
 
@@ -242,7 +248,17 @@ The default Wuhan University scene is loaded from `data/`. Any compatible WGS84 
 | `vertiports.geojson` | `Point` features with `id`, `name`, `type` (`logistics` / `inspection` / `emergency`), `altitude` |
 | `nofly_zones.geojson` | `Polygon` features with `id`, `name`, `min_alt`, `max_alt`, `reason` |
 
-See [data/README.md](data/README.md) for vertical datum details, external airspace snapshot (`airspace_rules.geojson`) schema, and offline scene reconstruction scripts.
+Each scene directory carries a `scene.json` manifest (bounds, ENU origin, aliases, presets and director captions); legacy directories without one still load exactly as in v1.0.0.
+
+### Multi-Region Demonstration Zones
+
+Directories under `scenes/<id>/` register alongside the default scene and load lazily with isolated sessions and `scene_version`. The frontend campus title doubles as a scene switcher (also in the `/VoxAero/` static preview), and `?scene=<id>` opens a zone directly. To add a zone, write a spec and run the generic builder, which stitches every Skadi SRTM tile covering the bbox and refuses to write output unless all ordered vertiport pairs plan collision-free under 500 ms:
+
+```bash
+conda run -n VoxAero python -m scripts.build_scene --spec scenes/specs/sysu_south.json --download
+```
+
+See [data/README.md](data/README.md) for the `scene.json` fields, vertical datum details, external airspace snapshot (`airspace_rules.geojson`) schema, and offline scene reconstruction scripts.
 
 ---
 
