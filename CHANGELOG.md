@@ -2,7 +2,7 @@
 
 本项目的所有重要变更均记录于此文件。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [1.1.0] - 2026-12-07
 
 ### 新增（Added）
 - **阶段 B · 多区域场景引擎与中山大学南校园示范区**：
