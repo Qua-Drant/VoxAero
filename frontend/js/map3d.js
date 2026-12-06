@@ -115,19 +115,11 @@ function footprintDistance(rings, x, y) {
 export class CampusMap {
   constructor(container, bounds, terrain, origin, { onTileFallback = null } = {}) {
     if (!Cesium) throw new Error("Cesium 资源加载失败，请检查 CDN 连接。");
-    this.bounds = bounds;
-    this.terrain = terrain;
     this.tileFallbackActive = false;
     this.onTileFallback = onTileFallback;
-    this.elevation = terrainSampler(terrain);
-    const [west, south, east, north] = bounds;
-    const localOrigin = degrees(origin ?? [(west + east) / 2, (south + north) / 2]);
-    this.worldToLocal = Cesium.Matrix4.inverseTransformation(
-      Cesium.Transforms.eastNorthUpToFixedFrame(localOrigin), new Cesium.Matrix4(),
-    );
     this.viewer = new Cesium.Viewer(container, {
       baseLayer: false,
-      terrainProvider: campusTerrain(terrain, this.elevation),
+      terrainProvider: new Cesium.EllipsoidTerrainProvider(),
       creditContainer: document.getElementById("map-credits"),
       animation: false,
       timeline: false,
@@ -163,15 +155,12 @@ export class CampusMap {
     });
     this.viewer.scene.globe.baseColor = color("#15191e");
     this.viewer.scene.globe.enableLighting = false;
-    this.viewer.scene.globe.depthTestAgainstTerrain = Boolean(terrain);
-    if (terrain) {
-      this.viewer.scene.globe.maximumScreenSpaceError = 1.3;
-    }
+    this.configureScene(bounds, terrain, origin);
     this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit(
       '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>',
       true,
     ));
-    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM / Mapzen", true));
+    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM, courtesy of the U.S. Geological Survey · Mapzen Terrain Tiles", true));
     this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Fonts: Inter · JetBrains Mono · Noto Sans SC (SIL OFL)", true));
     this.viewer.scene.fog.enabled = false;
     this.viewer.scene.backgroundColor = color("#080a0f");
@@ -279,6 +268,50 @@ export class CampusMap {
       const { longitude, latitude } = Cesium.Cartographic.fromCartesian(hit);
       this.locationPicker({ lon: Cesium.Math.toDegrees(longitude), lat: Cesium.Math.toDegrees(latitude) });
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+  }
+
+  /** 原地替换场景坐标架、地形与包络范围，复用同一 Viewer 与 WebGL 上下文。 */
+  configureScene(bounds, terrain, origin) {
+    this.bounds = bounds;
+    this.terrain = terrain;
+    this.elevation = terrainSampler(terrain);
+    const [west, south, east, north] = bounds;
+    const localOrigin = degrees(origin ?? [(west + east) / 2, (south + north) / 2]);
+    this.worldToLocal = Cesium.Matrix4.inverseTransformation(
+      Cesium.Transforms.eastNorthUpToFixedFrame(localOrigin), new Cesium.Matrix4(),
+    );
+    this.viewer.terrainProvider = campusTerrain(terrain, this.elevation);
+    const { globe } = this.viewer.scene;
+    globe.depthTestAgainstTerrain = Boolean(terrain);
+    globe.maximumScreenSpaceError = terrain ? 1.3 : 2;
+  }
+
+  /** 卸载上一场景的数据源与派生缓存，只保留 Viewer、相机与常驻实体。 */
+  clearScene() {
+    for (const layer of this.layers.values()) this.viewer.dataSources.remove(layer, true);
+    this.layers.clear();
+    this.staticVolumes = [];
+    this.buildingRoofs = [];
+    this.dynamicVolumes = [];
+    this.padLabels.clear();
+    this.taskSiteIds = [];
+    this.roadFeatures = [];
+    this.routeVisitLabels = [];
+    this.routeAltitudeLabel = null;
+    this.pickLocation(null);
+    this.showPickMarkers([]);
+    this.showGuides([], null);
+    this.padFocus.show = false;
+    this.flightEntity.show = false;
+    this.aircraftLeader.show = false;
+    this.aircraftTag.hidden = true;
+    this.tooltip.hidden = true;
+  }
+
+  async switchScene(data) {
+    this.clearScene();
+    this.configureScene(data.bounds, data.terrain, data.origin);
+    await this.load(data);
   }
 
   async load(data) {

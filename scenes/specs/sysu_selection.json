@@ -1,0 +1,37 @@
+{
+  "purpose": "中山大学示范区选址：广州校区南校园与珠海校区 OSM 只读对照记录",
+  "retrieved_at": "2026-12-06T16:51+08:00",
+  "source": "https://api.openstreetmap.org/api/0.6/map?bbox={W},{S},{E},{N}",
+  "license": "© OpenStreetMap contributors, ODbL 1.0",
+  "method": "python -m scripts.survey_campus <extract.osm> [--bbox W S E N]；建筑=带 building 标签的 way 与 multipolygon relation，带高度=含 height 或 building:levels，命名节点=带 name 的 node",
+  "snapshots_note": "原始提取未入库（体积大且实时 OSM 会变化），本地保存在 third_party/survey/；按下列 bbox 重新获取后摘要会随 OSM 编辑变化，计数可用同一脚本复跑对照。",
+  "candidates": [
+    {
+      "campus": "中山大学广州校区南校园（康乐园）及周边",
+      "file": "gz.osm",
+      "extract_bbox": [113.281, 23.089, 113.305, 23.108],
+      "sha256": "a4e8cc3034398ee7e853ad198c51a3af1e970698ee26d6b3997627c114643fc7",
+      "buildings": 907,
+      "buildings_with_height": 342,
+      "named_nodes": 335,
+      "terrain": "珠江南岸冲积平原，地势平坦"
+    },
+    {
+      "campus": "中山大学珠海校区及周边",
+      "file": "zh.osm",
+      "extract_bbox": [113.57, 22.34, 113.592, 22.362],
+      "sha256": "f721433fb252bcdb7765ce3a1d20b3af57698615f6d4b75fcc0e87638a63d83c",
+      "buildings": 92,
+      "buildings_with_height": 10,
+      "named_nodes": 70,
+      "terrain": "凤凰山南麓依山而建，校内地形落差大"
+    }
+  ],
+  "chosen": {
+    "scene_id": "sysu_south",
+    "scene_bbox": [113.2908, 23.0965, 113.3025, 23.1055],
+    "crop_counts_from_gz_osm": {"buildings": 296, "buildings_with_height": 131, "named_nodes": 48},
+    "reason": "同等约 2.4 × 2.1 km 提取范围内，南校园片区建筑约为珠海的 10 倍、带高度/楼层建筑 34 倍、命名节点 4.8 倍，且地形平坦，适合 30–90 m 双航层与地标消歧演示。"
+  },
+  "history_note": "阶段 B 首版文档中的 590 / 165 来自一次范围偏窄、随后被替换的首个广州提取，原文件未保留；现以本记录中可复跑的计数为准。"
+}

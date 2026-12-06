@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "id": "whu",
+  "name": "武汉大学信息学部低空示范区",
+  "short_name": "武汉大学 · 信息学部",
+  "bounds": {
+    "min_lon": 114.349,
+    "min_lat": 30.524,
+    "max_lon": 114.362,
+    "max_lat": 30.533
+  },
+  "origin": {
+    "lon": 114.3555,
+    "lat": 30.5285
+  },
+  "files": {
+    "buildings": "whu_buildings.geojson",
+    "vertiports": "vertiports.geojson",
+    "nofly_zones": "nofly_zones.geojson",
+    "roads": "whu_roads.geojson",
+    "places": "whu_places.geojson",
+    "terrain": "whu_terrain.json"
+  },
+  "grid": {
+    "horizontal_resolution_m": 18.0,
+    "vertical_resolution_m": 10.0
+  },
+  "ceiling_m": 100.0,
+  "aliases": {
+    "vertiports": {
+      "VP01": ["信息学部食堂", "信息学部学生食堂", "食堂"],
+      "VP02": ["菜鸟驿站", "菜鸟"],
+      "VP03": ["测国重楼顶", "测国重", "测绘国重", "测绘国重实验室"],
+      "VP04": ["图书馆西侧", "图书馆巡检点"],
+      "VP05": ["星湖备降坪"],
+      "VP06": ["操场东侧", "操场备降坪"]
+    },
+    "nofly_zones": {
+      "NFZ01": ["图书馆", "静谧区"]
+    },
+    "landmarks": {}
+  },
+  "text_normalizations": {
+    "珞瑜": "珞喻"
+  },
+  "default_departure": {
+    "pad_id": "VP01",
+    "area_aliases": {
+      "信息学部": "VP01"
+    }
+  },
+  "ui": {
+    "area_label": "武大信息学部",
+    "short_prefix": "信息学部",
+    "placeholder": "例如：从 VP01 巡检至 VP04",
+    "clarify_placeholder": "例如：食堂",
+    "help_example": "从星空广场途经星湖，最后到信息学部操场巡检",
+    "clarify_example": "从食堂配送到测国重楼顶",
+    "disambiguation_label": "珞瑜门消歧",
+    "presets": [
+      {
+        "id": "delivery",
+        "label": "中午配送",
+        "icon": "package",
+        "query": "中午高峰配送：将餐食从信息学部食堂送至测国重楼顶，避开图书馆静谧区",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "配送示例",
+        "welcome_emoji": "📦"
+      },
+      {
+        "id": "inspection",
+        "label": "夜间巡检",
+        "icon": "aircraft",
+        "query": "夜间高空安防巡检：从信息学部起飞，沿 60–90m 巡检层前往图书馆西侧巡检点",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "巡检示例",
+        "welcome_emoji": "🔎"
+      },
+      {
+        "id": "emergency",
+        "label": "应急演示",
+        "icon": "warning",
+        "query": "应急航线演示：从 VP02 沿 60–90m 巡检层前往 VP03",
+        "auto_play": true,
+        "show_in_composer": true,
+        "welcome_label": null,
+        "welcome_emoji": null
+      },
+      {
+        "id": "disambiguation",
+        "label": "珞瑜门消歧",
+        "icon": "pin",
+        "query": "从珞瑜门到青年宿舍楼",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "珞瑜门消歧",
+        "welcome_emoji": "🚪"
+      },
+      {
+        "id": "spatial",
+        "label": "动态选址",
+        "icon": "pad",
+        "query": "从信息学部附近找一个可起飞的地面点，去图书馆西侧巡检，绕开静谧区。",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "选址示例",
+        "welcome_emoji": "📍"
+      },
+      {
+        "id": "route",
+        "label": "多点比选",
+        "icon": "route",
+        "query": "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "多点巡检",
+        "welcome_emoji": "🧭"
+      },
+      {
+        "id": "airspace",
+        "label": "空域核验",
+        "icon": "zone",
+        "query": "核验图书馆静谧区是否禁飞",
+        "auto_play": false,
+        "show_in_composer": false,
+        "welcome_label": "空域核验",
+        "welcome_emoji": "🛡️"
+      }
+    ],
+    "director": {
+      "query": "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
+      "chapters": [
+        {
+          "step": 1,
+          "title": "多方案空域调度",
+          "caption": "解析有序飞越意图，同屏比选最短耗时与最大净空三维航线"
+        },
+        {
+          "step": 2,
+          "title": "垂直起飞与跟随爬升",
+          "caption": "脱离 0–30m 地面缓冲层，入弯预判横滚并汇入 60–90m 巡检走廊"
+        },
+        {
+          "step": 3,
+          "title": "第一人称 AR-HUD 巡航",
+          "caption": "地平线随转弯横滚联动，锁定景深虚拟航道框并实时监测障碍净空"
+        },
+        {
+          "step": 4,
+          "title": "突发禁飞区与实时改航",
+          "caption": "前方注入阵风禁飞区阻断原航线，Agent 空中重规划并同屏对比绕飞轨迹"
+        },
+        {
+          "step": 5,
+          "title": "靶标进近与任务复盘",
+          "caption": "第一人称对准 AR 降落十字靶标实时测距着陆，生成任务全流程时间轴"
+        }
+      ]
+    }
+  }
+}

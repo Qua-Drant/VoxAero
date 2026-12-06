@@ -1,14 +1,5 @@
 import { renderAirspaceCheck, spatialCandidateForm } from "./spatial_ui.js";
 
-const PRESETS = {
-  spatial: "从信息学部附近找一个可起飞的地面点，去图书馆西侧巡检，绕开静谧区。",
-  route: "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
-  delivery: "中午高峰配送：将餐食从信息学部食堂送至测国重楼顶，避开图书馆静谧区",
-  inspection: "夜间高空安防巡检：从信息学部起飞，沿 60–90m 巡检层前往图书馆西侧巡检点",
-  emergency: "应急航线演示：从 VP02 沿 60–90m 巡检层前往 VP03",
-  disambiguation: "从珞瑜门到青年宿舍楼",
-  airspace: "核验图书馆静谧区是否禁飞",
-};
 const RESPONSE_LABELS = {
   choose_endpoints: "已生成候选", needs_spatial_location: "请补充地点", airspace_report: "空域核验",
   planned: "航线已规划", help: "使用指引", out_of_scope: "这条指令无法调度", needs_intent: "请说明任务",
@@ -20,7 +11,14 @@ const ACTION_STEPS = {
   clarify_dispatch: ["地点补全", "更新起终点，沿用既定约束。"],
   replan_emergency: ["应急评估", "按事件类型评估绕飞或备降。"],
 };
+const DEFAULT_PLACEHOLDERS = { idle: "例如：从 VP01 巡检至 VP04", clarify: "例如：VP01" };
 const decimal = (value) => value.toFixed(1);
+
+function setTrailingText(node, value) {
+  const text = [...node.childNodes].findLast((child) => child.nodeType === Node.TEXT_NODE);
+  if (text) text.nodeValue = value;
+  else node.append(value);
+}
 const CORRIDORS = { delivery: "30–60 m", inspection: "60–90 m" };
 const number = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -114,12 +112,17 @@ export class AgentUI {
     this.presets = [...document.querySelectorAll("[data-preset]")];
     this.welcomeExamples = [...this.guide.querySelectorAll("[data-welcome-example]")];
     this.missionNumber = 0;
+    // 预设指令全部来自场景清单 ui.presets；未加载或未配置时为空，不回退到任何校区文案。
+    this.queries = {};
+    this.autoPlay = new Set();
+    this.placeholders = { ...DEFAULT_PLACEHOLDERS };
     for (const button of this.presets) {
       button.addEventListener("click", () => {
         const preset = button.dataset.preset;
-        const query = PRESETS[preset];
+        const query = this.queries[preset];
+        if (!query) return;
         if (!this.offlineMode) this.setInput(query);
-        dispatch(query, { newTask: true, autoPlay: preset === "emergency" });
+        dispatch(query, { newTask: true, autoPlay: this.autoPlay.has(preset) });
       });
     }
     this.form.addEventListener("submit", (event) => {
@@ -144,7 +147,8 @@ export class AgentUI {
     });
     for (const button of this.welcomeExamples) {
       button.addEventListener("click", () => {
-        const query = PRESETS[button.dataset.welcomeExample];
+        const query = this.queries[button.dataset.welcomeExample];
+        if (!query) return;
         this.clear.click();
         if (this.offlineMode) {
           this.showGuide(false);
@@ -156,6 +160,50 @@ export class AgentUI {
         this.input.focus();
       });
     }
+  }
+
+  /** 按场景清单 ui 刷新预设指令与按钮文案、欢迎示例、输入提示和场景地名。 */
+  applyScene(sceneUi) {
+    // 每次切换都整体重置：清单未配置的预设与欢迎示例隐藏，避免残留上一示范区的指令与文案。
+    const ui = sceneUi ?? {};
+    const presets = new Map((ui.presets ?? []).map((preset) => [preset.id, preset]));
+    this.queries = Object.fromEntries([...presets].map(([id, preset]) => [id, preset.query]));
+    this.autoPlay = new Set([...presets.values()].filter((preset) => preset.auto_play).map((preset) => preset.id));
+    for (const button of this.presets) {
+      const preset = presets.get(button.dataset.preset);
+      button.hidden = !preset?.show_in_composer;
+      setTrailingText(button, preset?.label ?? "");
+    }
+    for (const button of this.welcomeExamples) {
+      const preset = presets.get(button.dataset.welcomeExample);
+      button.hidden = !preset?.welcome_label;
+      const emoji = button.querySelector(".welcome-emoji");
+      if (emoji) emoji.textContent = preset?.welcome_emoji ?? "";
+      setTrailingText(button, preset?.welcome_label ? " " + preset.welcome_label : "");
+    }
+    const hasPresets = this.presets.some((button) => !button.hidden);
+    for (const node of document.querySelectorAll("[data-scene-presets]")) node.hidden = !hasPresets;
+    this.placeholders = {
+      idle: ui.placeholder || DEFAULT_PLACEHOLDERS.idle,
+      clarify: ui.clarify_placeholder || DEFAULT_PLACEHOLDERS.clarify,
+    };
+    for (const node of document.querySelectorAll("[data-scene-area]")) node.textContent = ui.area_label || "低空示范区";
+    for (const node of document.querySelectorAll("[data-scene-disambiguation]")) {
+      node.textContent = presets.get("disambiguation")?.label || ui.disambiguation_label || "同名地标消歧";
+    }
+    if (!this.offlineMode && this.clear.hidden) this.input.placeholder = this.placeholders.idle;
+  }
+
+  /** 切换场景时清空上一场景的调度记录、任务卡与地点消歧，回到使用帮助。 */
+  resetConversation() {
+    this.traceResize?.disconnect();
+    this.messages.replaceChildren();
+    this.mission.replaceChildren();
+    this.plan = null;
+    this.activePlan = null;
+    this.setClarification(false);
+    if (!this.offlineMode) this.setInput("");
+    this.showGuide(true);
   }
 
   setOfflinePreview(offline) {
@@ -361,7 +409,7 @@ export class AgentUI {
     document.getElementById("submit-label").textContent = active ? "提交补答" : "规划航线";
     if (!this.offlineMode) {
       this.input.placeholder = question ? `回复${question.label}的方位或附近地标`
-        : active ? "例如：食堂" : "例如：从 VP01 巡检至 VP04";
+        : active ? this.placeholders.clarify : this.placeholders.idle;
     }
     if (!question) {
       this.clarification.hidden = true;

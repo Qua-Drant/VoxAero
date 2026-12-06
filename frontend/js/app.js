@@ -33,6 +33,10 @@ let map;
 let sim;
 let review;
 let sceneVersion;
+let currentSceneId = null;
+let sceneUi = null;
+let sceneSwitching = false;
+const sceneSelect = element("scene-select");
 let mission;
 let draft;
 let proposal;
@@ -170,9 +174,10 @@ function updateControls() {
   const locked = Boolean(busy) || replaying;
   const cruising = planned && Boolean(frame) && frame.elapsed > 0 && !frame.complete
     && frame.leg.phase === "cruise" && frame.coordinates.alt >= 30;
-  const canPlan = Boolean(sim) && !locked && !isInFlight();
+  const canPlan = Boolean(sim) && !locked && !sceneSwitching && !isInFlight();
+  sceneSelect.disabled = !sim || sceneSwitching || Boolean(busy);
   ui.setAvailable(canPlan, Boolean(draft || proposal));
-  director?.setAvailable(Boolean(sim) && !busy && !review?.active && !guide.open);
+  director?.setAvailable(Boolean(sim) && !busy && !sceneSwitching && !review?.active && !guide.open);
   for (const button of pickButtons) button.disabled = offlineMode || !canPlan;
   element("avoid-radius").disabled = offlineMode || !canPlan;
   element("clear-spatial").disabled = offlineMode || !canPlan;
@@ -385,7 +390,10 @@ function showRouteData(result, target) {
   const start = mission.original.intent.start_id;
   const short = (id) => {
     const name = siteName(id);
-    return name !== id ? id + " " + name.replace(/^信息学部/, "").replace(/(?:起降坪|停机坪|巡检点|应急备降坪)$/, "") : id;
+    if (name === id) return id;
+    const prefix = sceneUi?.short_prefix;
+    const local = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    return id + " " + local.replace(/(?:起降坪|停机坪|巡检点|应急备降坪)$/, "");
   };
   text("mission-target", short(start) + " → " + short(target));
   element("mission-target").title = targetLabel(start) + " → " + targetLabel(target);
@@ -488,6 +496,11 @@ function setReplayMode(active) {
   } else {
     document.body.dataset.view = sim.view;
     if (sim.view === "overview") map.resetView();
+    if (!mission) {
+      map.drawRoute([], false);
+      refreshFlightState();
+      return;
+    }
     map.setTaskSites(mission.original.task_sites);
     map.setHazards(mission.volumes);
     map.drawRoute(mission.current.waypoints, mission.rerouted, false, mission.current.route_visits, mission.comparison);
@@ -956,6 +969,128 @@ async function replan(type, { automatic = false } = {}) {
   }
 }
 
+/** 停止当前仿真并卸下任务，导播开场与场景切换共用。 */
+function haltMission() {
+  if (!mission) return;
+  sim.pause(false);
+  sim.track = null;
+  map.flightEntity.show = false;
+  map.aircraftTag.hidden = true;
+  map.aircraftLeader.show = false;
+  map.showGuides([], null);
+  mission = null;
+  frame = null;
+}
+
+function resetTelemetry() {
+  for (const id of ["altitude", "speed", "clearance"]) measurement(id, null);
+  for (const id of ["vertical-speed", "flight-heading", "distance", "duration"]) text(id, "—");
+  text("clearance-status", "等待飞行");
+  clearance = null;
+  activeThreat = null;
+  setFlightProgress(0, 0, null);
+  setTimeline(0, 0, 0);
+  profile?.reset();
+}
+
+/** 应用场景图层快照：场景版本、起降坪/围栏名录、标题与 ui 预设、导播脚本与图层状态。 */
+function applySceneData(data) {
+  sceneVersion = data.scene_version;
+  currentSceneId = data.scene_id ?? null;
+  sceneUi = data.scene?.ui ?? null;
+  padNames = new Map(data.vertiports.features.map(({ properties }) => [properties.id, properties.name]));
+  zoneNames = new Map(data.nofly_zones.features.map(({ properties }) => [properties.id, properties.name]));
+  if (data.scene) {
+    text("scene-title", data.scene.short_name);
+    element("scene-region").setAttribute("aria-label", data.scene.name + "三维空域地图");
+    if (sceneSelect.value !== data.scene.id) sceneSelect.value = data.scene.id;
+  }
+  ui.applyScene(sceneUi);
+  director?.configure(sceneUi?.director ?? null);
+  for (const toggle of layerToggles) {
+    const { layer } = toggle.dataset;
+    toggle.disabled = layer === "roads" && !data.roads;
+    if (layer === "roads" && map.tileFallbackActive && data.roads) toggle.checked = true;
+    map.showLayer(layer, toggle.checked && !toggle.disabled);
+  }
+  updateLayerCount();
+  const heightDatum = data.terrain ? " · 地形高程" : "";
+  text("scene-status", data.buildings.features.length + " 建筑 · " + padNames.size + " 起降坪" + heightDatum);
+  text("pads-label", "起降坪 ×" + padNames.size);
+}
+
+function renderSceneSelect(listing) {
+  const scenes = listing?.scenes ?? [];
+  sceneSelect.replaceChildren(...scenes.map((scene) => {
+    const option = new Option(scene.short_name, scene.id, false, scene.id === currentSceneId);
+    option.title = scene.name;
+    return option;
+  }));
+  const multiple = scenes.length > 1;
+  sceneSelect.hidden = !multiple;
+  element("scene-title").hidden = multiple;
+}
+
+function requestedScene(listing) {
+  const requested = new URLSearchParams(location.search).get("scene");
+  if (requested && listing?.scenes?.some(({ id }) => id === requested)) return requested;
+  return listing?.default_scene_id ?? null;
+}
+
+async function loadScene(sceneId) {
+  await apiClient.setScene(sceneId);
+  const data = await api("api/layers/all");
+  await map.switchScene(data);
+  applySceneData(data);
+  return data;
+}
+
+/** 切换示范区：停机、退出导播与回放、清空会话与选点，再原地替换 Viewer 的地形、数据源与坐标架。 */
+async function switchScene(sceneId) {
+  if (!map || sceneSwitching || !sceneId || sceneId === currentSceneId) return;
+  if (busy) {
+    sceneSelect.value = currentSceneId;
+    return;
+  }
+  const previousId = currentSceneId;
+  sceneSwitching = true;
+  director?.stop();
+  cancelPendingCheckpoint();
+  stopMapPick();
+  review?.clear();
+  haltMission();
+  discardDraft();
+  clearClarification();
+  clearSpatialPicks();
+  setView("overview");
+  ui.resetConversation();
+  resetTelemetry();
+  refreshFlightState();
+  text("scene-status", "切换示范区…");
+  try {
+    const data = await loadScene(sceneId);
+    const url = new URL(location.href);
+    url.searchParams.set("scene", sceneId);
+    history.replaceState(history.state, "", url);
+    ui.status(`已切换至${data.scene?.name ?? sceneId}，可点选预设或一键导播。`);
+  } catch (error) {
+    console.error("VoxAero scene switch failed", error);
+    ui.status("示范区切换失败 · " + plainDispatchText(error.message), true);
+    if (previousId) {
+      try {
+        await loadScene(previousId);
+      } catch (restoreError) {
+        console.error("VoxAero scene restore failed", restoreError);
+        text("scene-status", "地图初始化失败 · " + restoreError.message);
+      }
+    }
+    sceneSelect.value = currentSceneId;
+  } finally {
+    sceneSwitching = false;
+    refreshFlightState();
+  }
+}
+
 async function launch() {
   try {
     await apiClient.init();
@@ -964,12 +1099,14 @@ async function launch() {
       ui.setOfflinePreview(true);
       renderSpatialPicks();
     }
+    const listing = await apiClient.listScenes();
+    const initialScene = requestedScene(listing);
+    if (initialScene) await apiClient.setScene(initialScene);
     const [data] = await Promise.all([
       api("api/layers/all"),
       document.fonts.load('600 12px "Vox Mono"', "VP01").catch(() => []),
       document.fonts.load('600 12px "Vox CJK"', "降落靶标").catch(() => []),
     ]);
-    sceneVersion = data.scene_version;
     const syncRoadsFallback = () => {
       const roadsToggle = layerToggles.find(({ dataset }) => dataset.layer === "roads");
       if (roadsToggle && !roadsToggle.checked) {
@@ -979,8 +1116,6 @@ async function launch() {
     };
     map = new CampusMap("map", data.bounds, data.terrain, data.origin, { onTileFallback: syncRoadsFallback });
     await map.load(data);
-    padNames = new Map(data.vertiports.features.map(({ properties }) => [properties.id, properties.name]));
-    zoneNames = new Map(data.nofly_zones.features.map(({ properties }) => [properties.id, properties.name]));
     profile = new VerticalProfile(map);
     sim = new DroneSim(map, onFrame, data.battery_model);
     review = new FlightReplay(map, {
@@ -994,22 +1129,13 @@ async function launch() {
       onMode: setReplayMode, onOverview: () => setView("overview"), onPlayback: updateControls,
     }, seek);
     director = new DemoDirector({
-      canStart: () => Boolean(sim && !busy && !review?.active && !guide.open),
+      canStart: () => Boolean(sim && !busy && !sceneSwitching && !review?.active && !guide.open),
       prepareStart: () => {
         cancelPendingCheckpoint();
         const saved = automaticEmergency.checked;
         automaticEmergency.checked = false;
         if (review?.active) review.close();
-        if (mission) {
-          sim.pause(false);
-          sim.track = null;
-          map.flightEntity.show = false;
-          map.aircraftTag.hidden = true;
-          map.aircraftLeader.show = false;
-          map.showGuides([], null);
-          mission = null;
-          frame = null;
-        }
+        haltMission();
         discardDraft();
         clearClarification();
         clearSpatialPicks();
@@ -1050,18 +1176,17 @@ async function launch() {
       onStatus: (message) => ui.status(message),
     });
     for (const toggle of layerToggles) {
-      toggle.disabled = toggle.dataset.layer === "roads" && !data.roads;
-      if (toggle.dataset.layer === "roads" && map.tileFallbackActive && data.roads) {
-        toggle.checked = true;
-      }
       toggle.addEventListener("change", () => {
         map.showLayer(toggle.dataset.layer, toggle.checked);
         updateLayerCount();
       });
     }
-    const heightDatum = data.terrain ? " · 地形高程" : "";
-    text("scene-status", data.buildings.features.length + " 建筑 · " + padNames.size + " 起降坪" + heightDatum);
-    text("pads-label", "起降坪 ×" + padNames.size);
+    applySceneData(data);
+    renderSceneSelect(listing);
+    sceneSelect.addEventListener("change", () => {
+      manualTakeover();
+      void switchScene(sceneSelect.value);
+    });
     if (apiClient.isOffline) {
       text("sim-live", "离线导播预览");
       element("system-status").dataset.offline = "";
@@ -1070,7 +1195,6 @@ async function launch() {
       element("system-status").dataset.ready = "";
     }
     element("north").disabled = false;
-    updateLayerCount();
     bindOrientation();
     element("reset-view").disabled = false;
     refreshFlightState();

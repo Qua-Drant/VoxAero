@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "id": "sysu_south",
+  "name": "中山大学广州校区南校园低空示范区",
+  "short_name": "中山大学 · 南校园",
+  "bounds": {
+    "min_lon": 113.2908,
+    "min_lat": 23.0965,
+    "max_lon": 113.3025,
+    "max_lat": 23.1055
+  },
+  "origin": {
+    "lon": 113.29665,
+    "lat": 23.101
+  },
+  "files": {
+    "buildings": "buildings.geojson",
+    "vertiports": "vertiports.geojson",
+    "nofly_zones": "nofly_zones.geojson",
+    "roads": "roads.geojson",
+    "places": "places.geojson",
+    "terrain": "terrain.json"
+  },
+  "grid": {
+    "horizontal_resolution_m": 18.0,
+    "vertical_resolution_m": 10.0
+  },
+  "ceiling_m": 100.0,
+  "aliases": {
+    "vertiports": {
+      "VP01": [
+        "学生饭堂",
+        "饭堂",
+        "南校园饭堂"
+      ],
+      "VP02": [
+        "北门快递点",
+        "快递点",
+        "北门驿站"
+      ],
+      "VP03": [
+        "熊德龙楼顶",
+        "熊德龙学生活动中心",
+        "熊德龙活动中心",
+        "学生活动中心楼顶",
+        "熊德龙"
+      ],
+      "VP04": [
+        "北草坪巡检点",
+        "北草坪"
+      ],
+      "VP05": [
+        "东区宿舍",
+        "东区宿舍区",
+        "东区"
+      ],
+      "VP06": [
+        "英东运动场",
+        "英东备降坪",
+        "运动场备降坪"
+      ],
+      "VP07": [
+        "东区运动场",
+        "东区备降坪"
+      ],
+      "VP08": [
+        "园东湖巡检点",
+        "园东湖北岸"
+      ]
+    },
+    "nofly_zones": {
+      "NFZ01": [
+        "图书馆",
+        "静谧区",
+        "南校园图书馆"
+      ],
+      "NFZ02": [
+        "怀士堂",
+        "中轴线",
+        "文物保护区"
+      ],
+      "NFZ03": [
+        "医院",
+        "职防院"
+      ]
+    },
+    "landmarks": {}
+  },
+  "text_normalizations": {
+    "怀仕堂": "怀士堂"
+  },
+  "default_departure": {
+    "pad_id": "VP01",
+    "area_aliases": {
+      "康乐园": "VP01",
+      "南校园": "VP01"
+    }
+  },
+  "ui": {
+    "area_label": "中大南校园",
+    "short_prefix": "南校园",
+    "placeholder": "例如：从 VP01 巡检至 VP04",
+    "clarify_placeholder": "例如：学生饭堂",
+    "help_example": "从小西门起飞，依次途经园东湖、逸仙路，最后到东区运动场巡检",
+    "clarify_example": "从学生饭堂配送到熊德龙楼顶",
+    "disambiguation_label": "中山楼消歧",
+    "presets": [
+      {
+        "id": "delivery",
+        "label": "中午配送",
+        "query": "中午高峰配送：将餐食从学生饭堂送至熊德龙楼顶，避开图书馆静谧区",
+        "icon": "package",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "配送示例",
+        "welcome_emoji": "📦"
+      },
+      {
+        "id": "inspection",
+        "label": "夜间巡检",
+        "query": "夜间高空安防巡检：从康乐园起飞，沿 60–90m 巡检层前往北草坪巡检点",
+        "icon": "aircraft",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "巡检示例",
+        "welcome_emoji": "🔎"
+      },
+      {
+        "id": "emergency",
+        "label": "应急演示",
+        "query": "应急航线演示：从 VP02 沿 60–90m 巡检层前往 VP07",
+        "icon": "warning",
+        "auto_play": true,
+        "show_in_composer": true,
+        "welcome_label": null,
+        "welcome_emoji": null
+      },
+      {
+        "id": "disambiguation",
+        "label": "中山楼消歧",
+        "query": "从中山楼到东区宿舍",
+        "icon": "pin",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "中山楼消歧",
+        "welcome_emoji": "🏛️"
+      },
+      {
+        "id": "spatial",
+        "label": "动态选址",
+        "query": "从小西门附近找一个可起飞的地面点，去北草坪巡检点，绕开图书馆静谧区。",
+        "icon": "pad",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "选址示例",
+        "welcome_emoji": "📍"
+      },
+      {
+        "id": "route",
+        "label": "多点比选",
+        "query": "从小西门起飞，依次途经园东湖、逸仙路，最后到东区运动场巡检，比较多条航线。",
+        "icon": "route",
+        "auto_play": false,
+        "show_in_composer": true,
+        "welcome_label": "多点巡检",
+        "welcome_emoji": "🧭"
+      },
+      {
+        "id": "airspace",
+        "label": "空域核验",
+        "query": "核验图书馆静谧区是否禁飞",
+        "icon": "zone",
+        "auto_play": false,
+        "show_in_composer": false,
+        "welcome_label": "空域核验",
+        "welcome_emoji": "🛡️"
+      }
+    ],
+    "director": {
+      "query": "从小西门起飞，依次途经园东湖、逸仙路，最后到东区运动场巡检，比较多条航线。",
+      "chapters": [
+        {
+          "step": 1,
+          "title": "多方案空域调度",
+          "caption": "解析康乐园有序飞越意图，同屏比选最短耗时与最大净空三维航线"
+        },
+        {
+          "step": 2,
+          "title": "垂直起飞与跟随爬升",
+          "caption": "脱离 0–30m 榕树冠缓冲层，入弯预判横滚并汇入 60–90m 巡检走廊"
+        },
+        {
+          "step": 3,
+          "title": "第一人称 AR-HUD 巡航",
+          "caption": "掠过红砖绿瓦历史建筑群，锁定景深虚拟航道框并实时监测障碍净空"
+        },
+        {
+          "step": 4,
+          "title": "突发禁飞区与实时改航",
+          "caption": "前方注入阵风禁飞区阻断原航线，Agent 空中重规划并同屏对比绕飞轨迹"
+        },
+        {
+          "step": 5,
+          "title": "靶标进近与任务复盘",
+          "caption": "第一人称对准 AR 降落十字靶标实时测距着陆，生成任务全流程时间轴"
+        }
+      ]
+    }
+  }
+}

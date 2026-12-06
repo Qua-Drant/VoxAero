@@ -68,6 +68,20 @@ export class VerticalProfile {
     nodes.area.setAttribute("d", path([[LEFT, BOTTOM], ...flight, [RIGHT, BOTTOM]]) + "Z");
   }
 
+  reset() {
+    const nodes = this.nodes;
+    this.track = null;
+    this.samples = [];
+    nodes.band.textContent = "—";
+    nodes.start.textContent = "出发 —";
+    nodes.end.textContent = "到达 —";
+    for (const key of ["corridor", "baseline", "building", "superseded", "plan", "track", "area"]) nodes[key].setAttribute("d", "");
+    for (const key of ["position", "cursor", "clearance-line"]) nodes[key].setAttribute("visibility", "hidden");
+    nodes.clip.setAttribute("width", 0);
+    nodes.altitude.hidden = true;
+    for (const tick of this.ticks) tick.textContent = "";
+  }
+
   x(time) {
     return LEFT + (RIGHT - LEFT) * Math.max(0, Math.min(1, time / this.track.duration));
   }

@@ -69,6 +69,16 @@ export class FlightReplay {
     this.panel.hidden = false;
   }
 
+  clear() {
+    this.close();
+    this.record = null;
+    this.eventButtons = [];
+    this.list.replaceChildren();
+    this.outcome.textContent = "";
+    this.panel.open = false;
+    this.panel.hidden = true;
+  }
+
   setAvailable(available) {
     this.start.disabled = !available;
     for (const button of this.eventButtons) button.disabled = !available;
