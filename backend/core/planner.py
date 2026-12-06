@@ -1,4 +1,4 @@
-"""Three-dimensional voxel A* with checked terminal segments and line-of-sight smoothing."""
+"""三维体素 A* 避障搜索、起降连接校验与连续视线航迹平滑。"""
 
 from heapq import heapify, heappop, heappush
 from itertools import pairwise, product
@@ -7,14 +7,12 @@ from math import dist, inf, sqrt
 import numpy as np
 
 from backend.config import (
-    CEILING_M,
     CLEARANCE_COST_FACTOR,
     CORNER_CHAMFER_M,
     GROUND_LAYER,
     LAYER_DEVIATION_COST_FACTOR,
     MISSION_LAYERS,
     SMOOTH_CLEARANCE_M,
-    STUDY_BOUNDS,
     AirspaceLayer,
 )
 from backend.core.airspace import Airspace, LocalPoint, Obstacle, ObstacleField, Vertiport, Voxel
@@ -22,7 +20,7 @@ from backend.schemas import CruiseLimits, DynamicHazard, FlightPhase, MissionTyp
 
 
 class NoRouteError(ValueError):
-    """A compliant route could not be found at the configured resolution."""
+    """在当前体素网格与约束下未找到合规无碰撞航线。"""
 
 
 class RoutePlanner:
@@ -48,13 +46,15 @@ class RoutePlanner:
         via: tuple[Position, ...] = (),
         clearance_weight: float | None = None,
     ) -> RoutePlan:
-        """Plan from a registered or validated task pad, or an airborne WGS84 position."""
+        """从已登记/任务校验起降坪或空中实时三维坐标规划合规三维航迹。"""
         if mission_type not in MISSION_LAYERS:
             raise ValueError(f"Unknown mission type: {mission_type}")
         layer = MISSION_LAYERS[mission_type]
         clearance_factor = CLEARANCE_COST_FACTOR if clearance_weight is None else clearance_weight
-        soft_clearance = SMOOTH_CLEARANCE_M if clearance_weight is None else (
-            12.0 if clearance_weight > CLEARANCE_COST_FACTOR else 4.5
+        soft_clearance = (
+            SMOOTH_CLEARANCE_M
+            if clearance_weight is None
+            else (12.0 if clearance_weight > CLEARANCE_COST_FACTOR else 4.5)
         )
         end_pad = self._pad(end_id) if isinstance(end_id, str) else end_id
         origin_is_pad = not isinstance(start, Position)
@@ -70,7 +70,8 @@ class RoutePlanner:
             if origin.alt < GROUND_LAYER.max_alt:
                 raise NoRouteError("An airborne origin must be at or above 30 m")
 
-        min_lon, min_lat, max_lon, max_lat = STUDY_BOUNDS
+        min_lon, min_lat, max_lon, max_lat = self.airspace.manifest.bounds.as_tuple
+        ceiling_m = self.airspace.manifest.ceiling_m
         places = (origin, *via, end_pad.position)
         for position in places:
             if not (min_lon <= position.lon <= max_lon and min_lat <= position.lat <= max_lat):
@@ -79,7 +80,7 @@ class RoutePlanner:
         anchors = tuple(frame.to_local(place) for place in places)
         west, south, east, north = self.grid.bounds
         for x, y, z in anchors:
-            if not (west <= x <= east and south <= y <= north and 0 <= z <= CEILING_M):
+            if not (west <= x <= east and south <= y <= north and 0 <= z <= ceiling_m):
                 raise NoRouteError("Route endpoints must be inside the planning volume")
 
         levels = self.cruise_levels(layer, cruise_limits)
@@ -105,7 +106,9 @@ class RoutePlanner:
             arrival = (*end_point[:2], centers[-1][2])
             cruise = self._smooth([departure, *centers, arrival], field, soft_clearance)
             if first:
-                phase: FlightPhase = "takeoff" if departure_pad else "transition" if start_point != cruise[0] else "cruise"
+                phase: FlightPhase = (
+                    "takeoff" if departure_pad else "transition" if start_point != cruise[0] else "cruise"
+                )
                 points.append((start_point, phase))
             if start_point != cruise[0]:
                 points.append((cruise[0], "takeoff" if departure_pad else "transition"))
@@ -125,13 +128,14 @@ class RoutePlanner:
 
     def cruise_levels(self, layer: AirspaceLayer, limits: CruiseLimits | None = None) -> tuple[int, ...]:
         return tuple(
-            index for index in range(self.grid.shape[2])
+            index
+            for index in range(self.grid.shape[2])
             if layer.min_alt <= (altitude := self.grid.center((0, 0, index))[2]) <= layer.max_alt
             and (limits is None or limits.allows(altitude))
         )
 
     def can_access_pad(self, pad: Vertiport, levels: tuple[int, ...], field: ObstacleField, blocked: np.ndarray) -> bool:
-        """Use the same takeoff/landing connections as the route search."""
+        """复用与主规划器一致的起降垂直净空与航层接入判定。"""
         local = self.airspace.frame.to_local(pad.position)
         return bool(self._attachments(local, levels, field, blocked, pad.roof_obstacle, True))
 
@@ -181,16 +185,18 @@ class RoutePlanner:
         xy, dz = self.grid.xy_size, self.grid.z_size
         lowest, highest = levels[0], levels[-1]
         altitude_cost = [
-            1 + LAYER_DEVIATION_COST_FACTOR * abs((k + 0.5) * dz - layer.midpoint)
-            / (layer.max_alt - layer.midpoint)
+            1 + LAYER_DEVIATION_COST_FACTOR * abs((k + 0.5) * dz - layer.midpoint) / (layer.max_alt - layer.midpoint)
             for k in range(highest + 1)
         ]
 
         padded = np.pad(blocked, 1)
         near_obstacle = (
-            padded[:-2, 1:-1, 1:-1] | padded[2:, 1:-1, 1:-1]
-            | padded[1:-1, :-2, 1:-1] | padded[1:-1, 2:, 1:-1]
-            | padded[1:-1, 1:-1, :-2] | padded[1:-1, 1:-1, 2:]
+            padded[:-2, 1:-1, 1:-1]
+            | padded[2:, 1:-1, 1:-1]
+            | padded[1:-1, :-2, 1:-1]
+            | padded[1:-1, 2:, 1:-1]
+            | padded[1:-1, 1:-1, :-2]
+            | padded[1:-1, 1:-1, 2:]
         ).tolist()
         occupied = blocked.tolist()
         east_sq = [(west + (i + 0.5) * xy - end[0]) ** 2 for i in range(nx)]
@@ -222,7 +228,6 @@ class RoutePlanner:
                     continue
                 if occupied[x][y][z]:
                     continue
-                # Adjacent center-to-center edges lie entirely inside their two closed voxels.
                 neighbor = (x, y, z)
                 penalty = altitude_cost[z] + clearance_factor * near_obstacle[x][y][z]
                 new_g = g + length * penalty
@@ -243,7 +248,7 @@ class RoutePlanner:
     def _smooth(
         cls, points: list[LocalPoint], field: ObstacleField, soft_clearance_m: float = SMOOTH_CLEARANCE_M
     ) -> list[LocalPoint]:
-        """Retain the farthest visible waypoint that preserves soft obstacle clearance, then bevel sharp bends."""
+        """保留满足软净空的最远视线航点，并对大角度折点执行平滑倒角。"""
         step_clear = [field.capped_clearance(a, b, soft_clearance_m + 0.5) for a, b in pairwise(points)]
         smoothed = [points[0]]
         i = 0

@@ -1,18 +1,42 @@
-"""Local input routing and validation of explicit dispatch constraints."""
+"""本地输入分类门控与显式巡航高度约束解析。"""
 
 import re
 
-from backend.schemas import CruiseLimits, DispatchConstraints
+from backend.schemas import CruiseLimits, DispatchConstraints, SceneManifest
 
-HELP_MESSAGE = "请告诉我从哪里起飞、要去哪里，以及需要避开哪些区域。例如：从星空广场途经星湖，最后到信息学部操场巡检。"
-SCOPE_MESSAGE = "我可以在武大信息学部仿真场景中规划无人机配送和巡检。试着告诉我从哪里起飞、要去哪里，以及需要避开哪些区域。"
-CLARIFY_INTENT_MESSAGE = "你是要配送还是巡检？可以告诉我起点和终点，例如从食堂配送到测国重楼顶。"
 
-HELP = re.compile(r"^(?:你好|您好|嗨|hi|hello|帮助|使用帮助|怎么用|如何使用|能做什么|(?:你|voxaero)(?:怎么用|能做什么)|(?:你|系统|这里)(?:会|能)(?:规划|做|无人机)?(?:配送|巡检)吗)[.!?。！？\s]*$", re.I)
-CHAT = re.compile(r"^(?:请|帮我|给我|能否|可以)*\s*(?:讲(?:个|一个|讲)|说(?:个|一个)|聊聊|写(?:一|个|首|段)|编(?:一|个|首)|翻译|天气|查(?:一下)?天气|介绍一下|解释一下|什么是|tell me a joke)", re.I)
-DISPATCH_WORDS = re.compile(r"配送|送(?:到|往|至|餐|件|货)|派单|投送|巡检|安防|巡逻|起飞|航线|\b(?:deliver\w*|inspect\w*|patrol|dispatch)\b", re.I)
+def help_message(manifest: SceneManifest) -> str:
+    example = manifest.ui.help_example or "从 VP01 巡检至 VP04"
+    return f"请告诉我从哪里起飞、要去哪里，以及需要避开哪些区域。例如：{example}。"
+
+
+def scope_message(manifest: SceneManifest) -> str:
+    area = manifest.ui.area_label or manifest.short_name
+    return f"我可以在{area}仿真场景中规划无人机配送和巡检。试着告诉我从哪里起飞、要去哪里，以及需要避开哪些区域。"
+
+
+def clarify_intent_message(manifest: SceneManifest) -> str:
+    example = manifest.ui.clarify_example or "从 VP01 配送到 VP02"
+    return f"你是要配送还是巡检？可以告诉我起点和终点，例如{example}。"
+
+
+HELP = re.compile(
+    r"^(?:你好|您好|嗨|hi|hello|帮助|使用帮助|怎么用|如何使用|能做什么|(?:你|voxaero)(?:怎么用|能做什么)|(?:你|系统|这里)(?:会|能)(?:规划|做|无人机)?(?:配送|巡检)吗)[.!?。！？\s]*$",
+    re.I,
+)
+CHAT = re.compile(
+    r"^(?:请|帮我|给我|能否|可以)*\s*(?:讲(?:个|一个|讲)|说(?:个|一个)|聊聊|写(?:一|个|首|段)|编(?:一|个|首)|翻译|天气|查(?:一下)?天气|介绍一下|解释一下|什么是|tell me a joke)",
+    re.I,
+)
+DISPATCH_WORDS = re.compile(
+    r"配送|送(?:到|往|至|餐|件|货)|派单|投送|巡检|安防|巡逻|起飞|航线|\b(?:deliver\w*|inspect\w*|patrol|dispatch)\b",
+    re.I,
+)
 ROUTE_WORDS = re.compile(r"从.+(?:到|至|→|->)|飞往|前往|去|(?:->|→)|\b(?:from|to)\b", re.I)
-LOW_FLIGHT = re.compile(r"(?:不要|别|不许|禁止|不走|避开|避免)(?:再|用|走|飞|进入)?\s*高空|低空(?:飞行|配送)|\b(?:no|avoid)\s+high\s+altitude\b", re.I)
+LOW_FLIGHT = re.compile(
+    r"(?:不要|别|不许|禁止|不走|避开|避免)(?:再|用|走|飞|进入)?\s*高空|低空(?:飞行|配送)|\b(?:no|avoid)\s+high\s+altitude\b",
+    re.I,
+)
 UNSUPPORTED_STOP = re.compile(r"中途停靠|(?:中途|分别|依次)降落|(?:先|再)降落")
 
 NUMBER = r"(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千]+)"
@@ -25,10 +49,15 @@ MAX_OP = r"(?:不得|不要|不能|不)(?:超过|高于)|最多|至多|最高(?:
 MIN_OP = r"(?:不得|不要|不能|不)低于|至少|最低(?:为|是)?|下限(?:为|是)?|高于|大于|超过"
 ALT_LIMIT = re.compile(rf"(?P<op>{MAX_OP}|{MIN_OP})\s*(?P<value>{NUMBER})\s*{METERS}", re.I)
 ALT_SUFFIX = re.compile(rf"(?P<value>{NUMBER})\s*{METERS}\s*(?P<op>以下|以内|以上)", re.I)
-ALT_EXACT = re.compile(rf"(?:巡航(?:高度)?|飞行高度|高度)\s*(?:(?:必须|尽量|最好|希望|保持|设置|设为|为|固定|在|是)\s*)+(?P<value>{NUMBER})\s*{METERS}", re.I)
+ALT_EXACT = re.compile(
+    rf"(?:巡航(?:高度)?|飞行高度|高度)\s*(?:(?:必须|尽量|最好|希望|保持|设置|设为|为|固定|在|是)\s*)+(?P<value>{NUMBER})\s*{METERS}",
+    re.I,
+)
 ALT_CONTEXT = re.compile(r"巡航|高空|限高|高度|低飞|低空|飞行|航高")
 MEASUREMENT = re.compile(rf"{NUMBER}\s*{METERS}", re.I)
-TIME_REQUEST = re.compile(r"时限|限时|(?:秒钟?|分钟|小时)(?:以内|内|之前)|\d{1,2}:\d{2}\s*(?:之前|以前|前)|(?:[一二两三四五六七八九十\d]+点)(?:半|\d+分)?(?:之前|以前|前)")
+TIME_REQUEST = re.compile(
+    r"时限|限时|(?:秒钟?|分钟|小时)(?:以内|内|之前)|\d{1,2}:\d{2}\s*(?:之前|以前|前)|(?:[一二两三四五六七八九十\d]+点)(?:半|\d+分)?(?:之前|以前|前)"
+)
 
 
 def _number(text: str) -> float:
@@ -55,10 +84,14 @@ def _bound(value: float, operation: str) -> CruiseLimits:
 def intersect_limits(left: CruiseLimits | None, right: CruiseLimits | None) -> CruiseLimits | None:
     if left is None or right is None:
         return left or right
-    lower, lower_strict = max(((limit.min_alt, limit.min_exclusive) for limit in (left, right)
-                              if limit.min_alt is not None), default=(None, False))
-    upper, upper_inclusive = min(((limit.max_alt, not limit.max_exclusive) for limit in (left, right)
-                                 if limit.max_alt is not None), default=(None, True))
+    lower, lower_strict = max(
+        ((limit.min_alt, limit.min_exclusive) for limit in (left, right) if limit.min_alt is not None),
+        default=(None, False),
+    )
+    upper, upper_inclusive = min(
+        ((limit.max_alt, not limit.max_exclusive) for limit in (left, right) if limit.max_alt is not None),
+        default=(None, True),
+    )
     return CruiseLimits(min_alt=lower, max_alt=upper, min_exclusive=lower_strict, max_exclusive=not upper_inclusive)
 
 
@@ -68,8 +101,12 @@ def parse_constraints(query: str) -> DispatchConstraints:
         soft = bool(SOFT.search(clause) and not HARD.search(clause))
         ranges = list(ALT_RANGE.finditer(clause))
         limits = [CruiseLimits(min_alt=_number(item["low"]), max_alt=_number(item["high"])) for item in ranges]
-        matches = (item for pattern in (ALT_LIMIT, ALT_SUFFIX) for item in pattern.finditer(clause)
-                   if not any(item.start() < span.end() and span.start() < item.end() for span in ranges))
+        matches = (
+            item
+            for pattern in (ALT_LIMIT, ALT_SUFFIX)
+            for item in pattern.finditer(clause)
+            if not any(item.start() < span.end() and span.start() < item.end() for span in ranges)
+        )
         limits.extend(_bound(_number(item["value"]), item["op"]) for item in matches)
         for item in ALT_EXACT.finditer(clause):
             altitude = _number(item["value"])

@@ -1,4 +1,4 @@
-"""Dispatch tools, OpenAI-compatible intent parsing and local emergency decisions."""
+"""调度工具编排：OpenAI 兼容意图解析、本地确定性兜底与应急改航决策（按场景清单动态配置）。"""
 
 import re
 import unicodedata
@@ -13,8 +13,8 @@ from backend.config import (
 )
 from backend.core.airspace import Airspace, Obstacle, Vertiport
 from backend.core.intent import (
-    ALT_CONTEXT, CHAT, CLARIFY_INTENT_MESSAGE, DISPATCH_WORDS, HELP, HELP_MESSAGE, LOW_FLIGHT, MEASUREMENT,
-    ROUTE_WORDS, SCOPE_MESSAGE, TIME_REQUEST, UNSUPPORTED_STOP, intersect_limits, parse_constraints,
+    ALT_CONTEXT, CHAT, DISPATCH_WORDS, HELP, LOW_FLIGHT, MEASUREMENT, ROUTE_WORDS, TIME_REQUEST,
+    UNSUPPORTED_STOP, clarify_intent_message, help_message, intersect_limits, parse_constraints, scope_message,
 )
 from backend.core.planner import NoRouteError, RoutePlanner
 from backend.core.session import SessionStore, add_step, build_notice
@@ -25,14 +25,6 @@ from backend.schemas import (
     Position, ReplanRequest, ReplanResult, RouteKPIs, RoutePlan, RouteReference, SpatialChoices, SpatialOptions, ThoughtStep,
 )
 
-PAD_ALIASES = {
-    "VP01": ("信息学部食堂", "信息学部学生食堂", "食堂"),
-    "VP02": ("菜鸟驿站", "菜鸟"),
-    "VP03": ("测国重楼顶", "测国重", "测绘国重", "测绘国重实验室"),
-    "VP04": ("图书馆西侧", "图书馆巡检点"),
-    "VP05": ("星湖备降坪", "星湖"),
-    "VP06": ("操场东侧", "操场备降坪"),
-}
 AVOID_PATTERN = re.compile(
     r"(?:避开|绕开|绕过|\bavoid\b)\s*([^，。；,;]+?)(?=[，。；,;]|从|由|\bfrom\b|$)", re.IGNORECASE
 )
@@ -99,9 +91,26 @@ class DispatchAgent:
             item["properties"]["id"]: item["properties"]["name"]
             for item in airspace.geojson.get("nofly_zones", {}).get("features", [])
         }
-        aliases = PAD_ALIASES | {"VP05": ("星湖备降坪",)} if "places" in airspace.geojson else PAD_ALIASES
-        self.pad_aliases = _aliases(self.pad_names, aliases)
-        self.zone_aliases = _aliases(self.zone_names, {"NFZ01": ("图书馆", "静谧区")})
+        self.manifest = airspace.manifest
+        aliases = self.manifest.aliases
+        self.pad_aliases = _aliases(self.pad_names, {key: tuple(value) for key, value in aliases.vertiports.items()})
+        self.zone_aliases = _aliases(self.zone_names, {key: tuple(value) for key, value in aliases.nofly_zones.items()})
+        # 场景专属的「片区名 + 起飞/出发」默认起降坪指代，例如武大「信息学部起飞」→ VP01。
+        self.departure_areas = {
+            area: pad_id
+            for area, pad_id in self.manifest.default_departure.area_aliases.items()
+            if pad_id in self.pad_names
+        }
+        self.departure_pattern = (
+            re.compile(
+                "从(" + "|".join(re.escape(area) for area in sorted(self.departure_areas, key=len, reverse=True))
+                + r")(?=\s*(?:起飞|出发))"
+            )
+            if self.departure_areas else None
+        )
+        self.help_message = help_message(self.manifest)
+        self.scope_message = scope_message(self.manifest)
+        self.clarify_intent_message = clarify_intent_message(self.manifest)
         alternatives = [
             re.escape(alias) if not alias.isascii() else rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"
             for alias in sorted(self.pad_aliases, key=len, reverse=True)
@@ -112,8 +121,8 @@ class DispatchAgent:
 
     def _locations(self, query: str) -> str:
         locations = AVOID_PATTERN.sub("", query)
-        if "VP01" in self.pad_names:
-            locations = re.sub(r"从信息学部(?=\s*(?:起飞|出发))", "从VP01", locations)
+        if self.departure_pattern is not None:
+            locations = self.departure_pattern.sub(lambda match: "从" + self.departure_areas[match[1]], locations)
         return locations
 
     def _pad_mentions(self, text: str) -> list[str]:
@@ -171,9 +180,12 @@ class DispatchAgent:
             "description": "Extract departure, destination, mission and explicit flight preferences.",
             "parameters": schema,
         }
+        departure_hint = " ".join(
+            f"Interpret {area}起飞 as {pad_id} when available." for area, pad_id in self.departure_areas.items()
+        )
         prompt = (
             "Call the intent tool once using valid IDs. Use null for missing or ambiguous endpoints and never guess. "
-            "Interpret 信息学部起飞 as VP01 when available. Negative wording such as 不要飞高空 is not a high-altitude preference. "
+            f"{departure_hint} Negative wording such as 不要飞高空 is not a high-altitude preference. "
             "For cruise_requirement quote only an altitude request. Ignore delivery deadlines and time preferences. "
             "Quote the complete relevant phrase verbatim, or use null when absent. Include comparators, units and any preference or obligation. "
             f"Vertiports: {self.pad_names}. No-fly zones: {self.zone_names}. "
@@ -275,9 +287,9 @@ class DispatchAgent:
         steps: list[ThoughtStep] = []
         add_step(steps, "action", "classify_dispatch · 本地识别使用帮助、调度请求及补答")
         if HELP.fullmatch(query):
-            return build_notice(steps, "help", HELP_MESSAGE)
+            return build_notice(steps, "help", self.help_message)
         if CHAT.search(query):
-            return build_notice(steps, "out_of_scope", SCOPE_MESSAGE)
+            return build_notice(steps, "out_of_scope", self.scope_message)
 
         if self.spatial.is_airspace_query(query):
             return self.spatial.inspect_airspace(query, spatial, steps)
@@ -305,8 +317,8 @@ class DispatchAgent:
                 return build_notice(steps, "clarification_closed", "这次补答已失效，请重新提交完整调度指令。")
         if not is_request:
             if mentioned or query.casefold().rstrip(".!?。！？ ") in self.zone_aliases:
-                return build_notice(steps, "needs_intent", CLARIFY_INTENT_MESSAGE)
-            return build_notice(steps, "out_of_scope", SCOPE_MESSAGE)
+                return build_notice(steps, "needs_intent", self.clarify_intent_message)
+            return build_notice(steps, "out_of_scope", self.scope_message)
 
         add_step(steps, "thought", "提取有输入依据的起降坪、任务类型与约束。")
         if UNSUPPORTED_STOP.search(locations):

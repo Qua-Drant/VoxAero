@@ -1,4 +1,4 @@
-"""Resolve language to scene geometry and prepare task-scoped ground sites."""
+"""将自然语言地名解析到场景几何，按场景清单动态消歧并生成任务级地面起降点。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 from shapely import transform
 
-from backend.config import CEILING_M, MISSION_LAYERS, STUDY_BOUNDS
+from backend.config import MISSION_LAYERS
 from backend.core.airspace import Obstacle, ObstacleField, Vertiport
 from backend.core.intent import ALT_CONTEXT, ALT_RANGE, LOW_FLIGHT, MEASUREMENT, UNSUPPORTED_STOP, intersect_limits, parse_constraints
 from backend.core.planner import NoRouteError
@@ -158,15 +158,6 @@ class AmbiguousPlace(ValueError):
         self.places = places
 
 
-def bounded(point: GroundPoint) -> bool:
-    west, south, east, north = STUDY_BOUNDS
-    return west <= point.lon <= east and south <= point.lat <= north
-
-
-def place_key(text: str) -> str:
-    return text.casefold().replace("珞瑜", "珞喻")
-
-
 def location_phrase(text: str) -> str:
     return re.sub(r"(?:起飞|出发|降落|巡检|巡逻|配送|投送|送餐|送件|吧)+$", "", text.strip(" ，,。！？!?")).strip()
 
@@ -214,10 +205,16 @@ class SpatialDispatch:
     def __init__(self, agent: DispatchAgent) -> None:
         self.agent = agent
         self.airspace = agent.airspace
+        self.manifest = agent.airspace.manifest
+        self.normalizations = tuple(
+            (source.casefold(), target.casefold())
+            for source, target in self.manifest.text_normalizations.items()
+            if source
+        )
         self.places: dict[str, list[Place]] = {}
         for alias, pad_id in agent.pad_aliases.items():
             pad = self.airspace.vertiports[pad_id]
-            self.places[place_key(alias)] = [Place(pad.properties.name, pad.position, pad_id)]
+            self.places[self.place_key(alias)] = [Place(pad.properties.name, pad.position, pad_id)]
 
         zones = {}
         for layer in ("buildings", "nofly_zones"):
@@ -230,12 +227,12 @@ class SpatialDispatch:
                 place = Place(name, GroundPoint(lon=center.x, lat=center.y))
                 if layer == "nofly_zones":
                     zones[props["id"]] = place
-                if not any(item.pad_id for item in self.places.get(place_key(name), [])):
-                    self.places.setdefault(place_key(name), []).append(place)
+                if not any(item.pad_id for item in self.places.get(self.place_key(name), [])):
+                    self.places.setdefault(self.place_key(name), []).append(place)
 
         for alias, identifier in agent.zone_aliases.items():
             if identifier in zones:
-                self.places.setdefault(place_key(alias), [zones[identifier]])
+                self.places.setdefault(self.place_key(alias), [zones[identifier]])
         self.pads_by_source = {}
         for feature in self.airspace.geojson.get("vertiports", {}).get("features", []):
             props = feature["properties"]
@@ -256,7 +253,7 @@ class SpatialDispatch:
                 center = geometry.representative_point()
             place = Place(name, GroundPoint(lon=center.x, lat=center.y), kind=kind,
                           osm_ref=props["osm_ref"], geometry=geometry)
-            key = place_key(name)
+            key = self.place_key(name)
             if not any(item.pad_id for item in self.places.get(key, [])):
                 self.places.setdefault(key, []).append(place)
             if kind == "water":
@@ -266,14 +263,30 @@ class SpatialDispatch:
                  if feature["properties"].get("highway") not in {"footway", "path", "steps", "cycleway"}]
         self.ground_exclusions = unary_union([*waters, *roads])
 
-        pad = self.airspace.vertiports.get("VP01")
-        if pad:
-            self.places.setdefault("信息学部", [Place("信息学部", pad.position)])
+        for area, pad_id in agent.departure_areas.items():
+            pad = self.airspace.vertiports.get(pad_id)
+            if pad:
+                self.places.setdefault(self.place_key(area), [Place(area, pad.position)])
+        # 场景清单中的地标别名：别名 → 已收录地标正式名称。
+        for alias, target in self.manifest.aliases.landmarks.items():
+            matched = self.places.get(self.place_key(target))
+            if matched and alias.strip():
+                self.places.setdefault(self.place_key(alias), list(matched))
         self.catalog = tuple(dict.fromkeys(place for group in self.places.values() for place in group))
         self.match_keys = sorted(self.places, key=len, reverse=True)
         self.dialogs: SessionStore[LocationTurn] = SessionStore(CANDIDATE_TTL, prefix="geo-")
         self.pending: SessionStore[CandidateSet] = SessionStore(CANDIDATE_TTL)
         self.active: SessionStore[ActiveTask] = SessionStore(TASK_TTL)
+
+    def bounded(self, point: GroundPoint) -> bool:
+        west, south, east, north = self.manifest.bounds.as_tuple
+        return west <= point.lon <= east and south <= point.lat <= north
+
+    def place_key(self, text: str) -> str:
+        key = text.casefold()
+        for source, target in self.normalizations:
+            key = key.replace(source, target)
+        return key
 
     def pad_clarification(self, candidate: DispatchCandidate) -> LocationClarification:
         slot = "start" if not candidate.start_id else "end"
@@ -353,7 +366,7 @@ class SpatialDispatch:
         spans = []
         for key in self.match_keys:
             token = rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])" if key.isascii() else re.escape(key)
-            for match in re.finditer(token, place_key(text)):
+            for match in re.finditer(token, self.place_key(text)):
                 if any(start <= match.start() and match.end() <= stop for start, stop in spans):
                     continue
                 spans.append(match.span())
@@ -442,7 +455,7 @@ class SpatialDispatch:
             task_zones = self.task_zones(self.task_hazards(options)) if options else ()
         except ValueError as exc:
             return self.notice("needs_spatial_location", str(exc), steps)
-        if not reference or not bounded(reference.place.point):
+        if not reference or not self.bounded(reference.place.point):
             return self.notice("needs_spatial_location", "请提供场景内的地名、经纬度或地图点选位置。", steps)
         point = reference.place.point
         location = Point(point.lon, point.lat)
@@ -482,8 +495,9 @@ class SpatialDispatch:
         if not via_texts and VIA_MARKER.search(task_query):
             via_texts = [""]
         start_text = roles.get("start", parsed.start_id or "")
-        if start_text in {"信息学部起飞", "信息学部出发"} and parsed.start_id == "VP01":
-            start_text = "VP01"
+        for area, pad_id in self.agent.departure_areas.items():
+            if start_text in {f"{area}起飞", f"{area}出发"} and parsed.start_id == pad_id:
+                start_text = pad_id
         slots = {"start": start_text, **{f"via-{i}": text for i, text in enumerate(via_texts, 1)},
                  "end": roles.get("end", parsed.end_id or "")}
         selected = {slot: Reference(Place("地图点选位置", point), exact=True)
@@ -523,14 +537,14 @@ class SpatialDispatch:
         except ValueError as exc:
             return LocationIssue(f"{label}「{phrase}」：{exc}", map_pick=not roof)
         if reference:
-            if not bounded(reference.place.point):
+            if not self.bounded(reference.place.point):
                 return LocationIssue(f"{label}「{phrase}」在校园场景范围外，请点选场景内的位置或换一个地标。")
             if slot.startswith("via-") and reference.direction:
                 return LocationIssue(f"{label}「{phrase}」只描述了方位，请在地图上点出具体飞越位置。")
             return reference
         if not phrase:
             return LocationIssue(f"还没有指定{label}。可以选校门、道路、广场或在地图上点选。")
-        ranked = [(SequenceMatcher(None, place_key(phrase), place_key(place.name), autojunk=False).ratio(), place)
+        ranked = [(SequenceMatcher(None, self.place_key(phrase), self.place_key(place.name), autojunk=False).ratio(), place)
                   for place in self.catalog
                   if (not roof or place.pad_id and self.airspace.vertiports[place.pad_id].roof_obstacle is not None)]
         choices = sorted(((score, place) for score, place in ranked if score >= .65), key=lambda item: -item[0])[:3]
@@ -594,7 +608,7 @@ class SpatialDispatch:
                 if resolved[slot].place.name == "地图点选位置" and ROOFTOP.search(text):
                     resolved.pop(slot)
                     missing[slot] = LocationIssue(f"{SLOT_LABELS[slot]}要求屋顶起降，请填写已登记的屋顶起降坪编号。", map_pick=False)
-                elif not bounded(resolved[slot].place.point):
+                elif not self.bounded(resolved[slot].place.point):
                     resolved.pop(slot)
                     missing[slot] = LocationIssue(f"{SLOT_LABELS[slot]}的点选坐标超出校园场景，请在场景内重新点选。")
                 continue
@@ -647,7 +661,7 @@ class SpatialDispatch:
         elif options:
             side = re.fullmatch(r"(?:选|要)?\s*([东西南北])(?:边|侧|面)(?:那[个处座])?(?:吧)?", phrase)
             labels = [(self.option_label(ref.place, options), ref) for ref in options]
-            matched = [ref for label, ref in labels if place_key(label) == place_key(phrase)
+            matched = [ref for label, ref in labels if self.place_key(label) == self.place_key(phrase)
                        or side and label.endswith(f" · {side[1]}侧")]
             if len(matched) == 1:
                 reference = matched[0]
@@ -869,7 +883,7 @@ class SpatialDispatch:
         connects: Callable[[Vertiport], bool], radius: int, dense: bool,
     ) -> list[SiteChoice]:
         place = reference.place
-        if not bounded(place.point):
+        if not self.bounded(place.point):
             rejected["位置超出场景范围"] += 1
             return []
         if place.pad_id:
@@ -937,7 +951,7 @@ class SpatialDispatch:
         alt = max(0, float(terrain.elevation(east, north))) if terrain is not None else 0
         position = self.airspace.frame.to_position((east, north, alt))
         point = Point(east, north)
-        if not bounded(position):
+        if not self.bounded(position):
             reason = "位置超出场景范围"
         elif self.ground_exclusions.covers(point):
             reason = "位置落在道路或水面"
@@ -1006,12 +1020,11 @@ class SpatialDispatch:
             task_zones=selection.zones, airspace_check=self.airspace.check_airspace(route.waypoints, route.flight_seconds),
         )
 
-    @staticmethod
-    def task_hazards(options: SpatialOptions) -> tuple[DynamicHazard, ...]:
-        if any(not bounded(point) for point in options.avoid):
+    def task_hazards(self, options: SpatialOptions) -> tuple[DynamicHazard, ...]:
+        if any(not self.bounded(point) for point in options.avoid):
             raise ValueError("避让区中心需要在当前场景范围内。")
         return tuple(DynamicHazard(center_lon=point.lon, center_lat=point.lat, radius_m=point.radius_m,
-                                   min_alt=0, max_alt=CEILING_M) for point in options.avoid)
+                                   min_alt=0, max_alt=self.airspace.manifest.ceiling_m) for point in options.avoid)
 
     def task_zones(self, hazards: tuple[DynamicHazard, ...]) -> tuple[HazardFeature, ...]:
         return tuple(

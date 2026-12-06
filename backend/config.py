@@ -1,4 +1,4 @@
-"""Spatial settings for the Wuhan University prototype."""
+"""低空空域分层、能耗模型与运行时环境配置。"""
 
 import os
 from dataclasses import dataclass, field
@@ -6,13 +6,12 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from backend.schemas import LLMMode, MissionType
+from backend.schemas import LLMMode, MissionType, SceneManifest
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_DIR / "data"
+SCENES_DIR = PROJECT_DIR / "scenes"
 FRONTEND_DIR = PROJECT_DIR / "frontend"
-STUDY_BOUNDS = (114.349, 30.524, 114.362, 30.533)
-ORIGIN_LON_LAT = (114.3555, 30.5285)
 
 HORIZONTAL_RESOLUTION_M = 18.0
 VERTICAL_RESOLUTION_M = 10.0
@@ -25,6 +24,23 @@ CORNER_CHAMFER_M = 12.0
 BATTERY_PERCENT_PER_SECOND = 0.10
 BATTERY_PERCENT_PER_CLIMB_M = 0.02
 BATTERY_RESERVE_PERCENT = 2.0
+
+
+def load_default_manifest() -> SceneManifest | None:
+    """从默认场景目录加载 scene.json，供向后兼容边界常量读取。"""
+    manifest_path = DATA_DIR / "scene.json"
+    if not manifest_path.is_file():
+        return None
+    return SceneManifest.model_validate_json(manifest_path.read_bytes())
+
+
+_DEFAULT_MANIFEST = load_default_manifest()
+STUDY_BOUNDS: tuple[float, float, float, float] = (
+    _DEFAULT_MANIFEST.bounds.as_tuple if _DEFAULT_MANIFEST else (0.0, 0.0, 0.01, 0.01)
+)
+ORIGIN_LON_LAT: tuple[float, float] = (
+    (_DEFAULT_MANIFEST.origin.lon, _DEFAULT_MANIFEST.origin.lat) if _DEFAULT_MANIFEST else (0.005, 0.005)
+)
 
 
 @dataclass(frozen=True)
