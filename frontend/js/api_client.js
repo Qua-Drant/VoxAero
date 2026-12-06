@@ -23,6 +23,10 @@ function closePosition(a, b) {
     && Math.abs(a.alt - b.alt) <= 0.15;
 }
 
+function ownEntry(map, key) {
+  return map && typeof map === "object" && Object.hasOwn(map, key) ? map[key] : null;
+}
+
 export class ApiClient {
   constructor() {
     this.mode = "online";
@@ -92,10 +96,10 @@ export class ApiClient {
   checkpointsFor(routeResult, emergencyType = null) {
     if (!this.isOffline || !routeResult || !this.scenarios?.segments) return [];
     const key = this.segmentKeys.get(routeResult) ?? this.activeSegmentKey;
-    const segment = key ? this.scenarios.segments[key] : null;
+    const segment = key ? ownEntry(this.scenarios.segments, key) : null;
     if (!segment?.checkpoints?.length) return [];
     if (!emergencyType) return segment.checkpoints;
-    return segment.checkpoints.filter((item) => Boolean(item.emergencies?.[emergencyType]));
+    return segment.checkpoints.filter((item) => Boolean(ownEntry(item.emergencies, emergencyType)));
   }
 
   nextCheckpoint(routeResult, emergencyType, elapsedSeconds) {
@@ -183,19 +187,19 @@ export class ApiClient {
       const exact = String(payload?.query ?? "").trim();
       const normalized = normalizeScenarioQuery(exact);
       if (payload?.clarification_token) {
-        return scenarios.clarifications?.[`${payload.clarification_token}::${normalized}`]
-          ?? scenarios.clarifications?.[`${payload.clarification_token}::${exact}`]
+        return ownEntry(scenarios.clarifications, `${payload.clarification_token}::${normalized}`)
+          ?? ownEntry(scenarios.clarifications, `${payload.clarification_token}::${exact}`)
           ?? null;
       }
-      return scenarios.dispatches?.[normalized] ?? scenarios.dispatches?.[exact] ?? null;
+      return ownEntry(scenarios.dispatches, normalized) ?? ownEntry(scenarios.dispatches, exact) ?? null;
     }
     if (endpoint === "agent/confirm-candidate") {
       const key = `${payload?.candidate_token ?? ""}::${payload?.option_id ?? ""}`;
-      return scenarios.confirmations?.[key] ?? null;
+      return ownEntry(scenarios.confirmations, key);
     }
     if (endpoint === "agent/restart-mission") {
       const token = payload?.mission_token ?? "";
-      return scenarios.restarts?.[token] ?? {
+      return ownEntry(scenarios.restarts, token) ?? {
         status_code: 200,
         body: { mission_token: token },
       };
@@ -208,21 +212,22 @@ export class ApiClient {
 
   #matchOfflineReplan(payload) {
     const segments = this.scenarios?.segments ?? {};
-    const type = payload?.emergency_type === "temp_nofly" ? "wind_gust" : payload?.emergency_type;
+    const type = payload?.emergency_type === "temp_nofly" ? "wind_gust" : String(payload?.emergency_type ?? "");
     const preferredKeys = [
-      ...(this.activeSegmentKey && segments[this.activeSegmentKey] ? [this.activeSegmentKey] : []),
+      ...(this.activeSegmentKey && Object.hasOwn(segments, this.activeSegmentKey) ? [this.activeSegmentKey] : []),
       ...Object.keys(segments).filter((key) => key !== this.activeSegmentKey),
     ];
     for (const key of preferredKeys) {
-      const segment = segments[key];
+      const segment = ownEntry(segments, key);
+      if (!segment) continue;
       if (payload?.mission_token && segment.mission_token && segment.mission_token !== payload.mission_token) {
         continue;
       }
       const matched = segment.checkpoints?.find((cp) => (
-        Boolean(cp.emergencies?.[type]) && closePosition(cp.current_pos, payload?.current_pos)
+        Boolean(ownEntry(cp.emergencies, type)) && closePosition(cp.current_pos, payload?.current_pos)
       ));
       if (matched) {
-        const outcome = matched.emergencies[type];
+        const outcome = ownEntry(matched.emergencies, type);
         return {
           status_code: outcome.status_code,
           segment_key: outcome.next_segment_key ?? null,

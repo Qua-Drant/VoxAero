@@ -64,9 +64,11 @@ const guideKey = "voxaero.user-guide.v1";
 element("open-user-guide").addEventListener("click", () => {
   director?.stop("打开用户指南，已暂停自动导播。");
   guide.showModal();
+  updateControls();
 });
 guide.addEventListener("close", () => {
   try { localStorage.setItem(guideKey, "seen"); } catch { /* Storage can be blocked. */ }
+  updateControls();
 });
 let seenGuide = false;
 try { seenGuide = localStorage.getItem(guideKey) === "seen"; } catch { /* Show the guide without storage. */ }

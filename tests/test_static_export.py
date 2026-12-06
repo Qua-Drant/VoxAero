@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.config import FRONTEND_DIR, LLMSettings
+from backend.config import FRONTEND_DIR, LLMSettings, PROJECT_DIR
 from backend.main import create_app
 from backend.schemas import DispatchNotice, DispatchResult, ReplanResult, SpatialChoices
+from scripts import export_static_demo
 from scripts.export_static_demo import PRESET_QUERIES, build_static_site, normalize_query
 
-ROOT_ASSET_PATTERN = re.compile(r"(?<![.\w/])/(?:assets|css|js)/")
+ROOT_ASSET_PATTERN = re.compile(r"(?<![.\w/])/(?:assets|css|js|api)/")
 
 
 def test_frontend_has_no_root_relative_asset_paths_and_online_runtime_config():
@@ -31,6 +32,42 @@ def test_frontend_has_no_root_relative_asset_paths_and_online_runtime_config():
         assert resp.json() == {"mode": "online", "apiBase": "api"}
 
 
+def test_export_static_demo_rejects_unsafe_output_directories(monkeypatch: pytest.MonkeyPatch):
+    import shutil
+
+    monkeypatch.setattr(shutil, "rmtree", lambda *a, **kw: pytest.fail("shutil.rmtree must not run on unsafe path"))
+    monkeypatch.setattr(shutil, "copytree", lambda *a, **kw: pytest.fail("shutil.copytree must not run on unsafe path"))
+    monkeypatch.setattr(export_static_demo, "export_snapshots", lambda *a, **kw: ({}, {}))
+
+    home = Path.home().resolve()
+    root = Path(PROJECT_DIR.resolve().anchor)
+    unsafe_targets = [
+        Path("."),
+        PROJECT_DIR,
+        PROJECT_DIR.parent,
+        home,
+        root,
+        PROJECT_DIR / "frontend",
+        PROJECT_DIR / "frontend" / "js",
+        PROJECT_DIR / "backend",
+        PROJECT_DIR / "data",
+        PROJECT_DIR / "scripts",
+        PROJECT_DIR / "tests",
+        PROJECT_DIR / "docs",
+        PROJECT_DIR / "third_party",
+        PROJECT_DIR / ".git",
+        PROJECT_DIR / ".github",
+    ]
+    if home.parent != home:
+        unsafe_targets.append(home.parent)
+
+    for target in unsafe_targets:
+        with pytest.raises(ValueError, match="unsafe|protected|禁止|不允许|安全"):
+            build_static_site(target)
+        assert PROJECT_DIR.is_dir()
+        assert (PROJECT_DIR / "frontend" / "index.html").is_file()
+
+
 def test_export_static_demo_generates_aligned_offline_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
@@ -42,6 +79,8 @@ def test_export_static_demo_generates_aligned_offline_bundle(tmp_path: Path, mon
     assert stats["checkpoints"] >= 20
 
     assert (site_dir / ".nojekyll").is_file()
+    assert (site_dir / "LICENSE").is_file()
+    assert (site_dir / "LICENSE").read_text(encoding="utf-8") == (PROJECT_DIR / "LICENSE").read_text(encoding="utf-8")
     assert (site_dir / "index.html").is_file()
     assert (site_dir / "js" / "api_client.js").is_file()
     assert (site_dir / "assets" / "voxaero-01.glb").is_file()

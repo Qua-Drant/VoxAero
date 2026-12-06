@@ -531,20 +531,60 @@ def export_snapshots(scene_directory: Path | None = None) -> tuple[dict, dict]:
         return layers, scenarios
 
 
+PROTECTED_REPO_DIRS = (
+    "frontend",
+    "backend",
+    "data",
+    "scripts",
+    "tests",
+    "docs",
+    "third_party",
+    ".git",
+    ".github",
+)
+
+
+def validate_output_dir(site_dir: Path) -> Path:
+    resolved = site_dir.resolve()
+    if resolved == resolved.parent:
+        raise ValueError(f"Refusing unsafe filesystem root output directory: {resolved}")
+
+    cwd = Path.cwd().resolve()
+    if resolved == cwd:
+        raise ValueError(f"Refusing unsafe current working directory output path: {resolved}")
+
+    home = Path.home().resolve()
+    if home.is_relative_to(resolved):
+        raise ValueError(f"Refusing unsafe user home or ancestor directory: {resolved}")
+
+    project_root = PROJECT_DIR.resolve()
+    if project_root.is_relative_to(resolved):
+        raise ValueError(f"Refusing unsafe project root or ancestor directory: {resolved}")
+
+    for name in PROTECTED_REPO_DIRS:
+        protected = (project_root / name).resolve()
+        if resolved.is_relative_to(protected):
+            raise ValueError(f"Refusing protected repository directory: {resolved}")
+
+    return resolved
+
+
 def build_static_site(site_dir: Path, *, scene_directory: Path | None = None) -> dict[str, int]:
+    resolved_site_dir = validate_output_dir(site_dir)
     layers, scenarios = export_snapshots(scene_directory=scene_directory)
-    if site_dir.exists():
-        shutil.rmtree(site_dir)
+    if resolved_site_dir.exists():
+        shutil.rmtree(resolved_site_dir)
     shutil.copytree(
         FRONTEND_DIR,
-        site_dir,
+        resolved_site_dir,
         ignore=shutil.ignore_patterns("demo-data", "runtime-config.json", "__pycache__", ".DS_Store"),
     )
-    demo_dir = site_dir / "demo-data"
+    shutil.copy2(PROJECT_DIR / "LICENSE", resolved_site_dir / "LICENSE")
+    demo_dir = resolved_site_dir / "demo-data"
     demo_dir.mkdir(parents=True, exist_ok=True)
     layers_path = demo_dir / "layers.json"
     scenarios_path = demo_dir / "scenarios.json"
-    runtime_path = site_dir / "runtime-config.json"
+    runtime_path = resolved_site_dir / "runtime-config.json"
 
     layers_path.write_text(json.dumps(layers, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     scenarios_path.write_text(json.dumps(scenarios, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -561,7 +601,7 @@ def build_static_site(site_dir: Path, *, scene_directory: Path | None = None) ->
         + "\n",
         encoding="utf-8",
     )
-    (site_dir / ".nojekyll").write_text("", encoding="utf-8")
+    (resolved_site_dir / ".nojekyll").write_text("", encoding="utf-8")
     checkpoint_count = sum(len(seg["checkpoints"]) for seg in scenarios["segments"].values())
     return {
         "dispatches": len(scenarios["dispatches"]),

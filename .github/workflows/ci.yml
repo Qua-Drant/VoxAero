@@ -25,13 +25,13 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Check frontend JS syntax and forbid root-relative asset paths
+      - name: Check frontend JS syntax and forbid root-relative paths
         run: |
           for file in frontend/js/*.js; do
             node --check "$file"
           done
-          if grep -rnE '(^|[^.[:alnum:]_/])/(assets|css|js)/' frontend/; then
-            echo "::error::Root-relative asset paths (/assets/, /css/, /js/) are forbidden in frontend/"
+          if grep -rnE '(^|[^.[:alnum:]_/])/(assets|css|js|api)/' frontend/; then
+            echo "::error::Root-relative paths (/assets/, /css/, /js/, /api/) are forbidden in frontend/"
             exit 1
           fi
 
