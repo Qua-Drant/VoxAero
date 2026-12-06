@@ -13,7 +13,9 @@ from backend.config import FRONTEND_DIR, LLMSettings, PROJECT_DIR
 from backend.main import create_app
 from backend.schemas import DispatchNotice, DispatchResult, ReplanResult, SpatialChoices
 from scripts import export_static_demo
-from scripts.export_static_demo import PRESET_QUERIES, build_static_site, normalize_query
+from backend.config import SCENES_DIR
+from backend.schemas import SceneManifest
+from scripts.export_static_demo import PRESET_QUERIES, build_static_site, normalize_query, scene_queries
 
 ROOT_ASSET_PATTERN = re.compile(r"(?<![.\w/])/(?:assets|css|js|api)/")
 
@@ -68,11 +70,17 @@ def test_export_static_demo_rejects_unsafe_output_directories(monkeypatch: pytes
         assert (PROJECT_DIR / "frontend" / "index.html").is_file()
 
 
-def test_export_static_demo_generates_aligned_offline_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.delenv("LLM_MODEL", raising=False)
-    site_dir = tmp_path / "VoxAero"
-    stats = build_static_site(site_dir)
+@pytest.fixture(scope="module")
+def exported_site(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("LLM_API_KEY", raising=False)
+        patch.delenv("LLM_MODEL", raising=False)
+        site_dir = tmp_path_factory.mktemp("pages") / "VoxAero"
+        return site_dir, build_static_site(site_dir)
+
+
+def test_export_static_demo_generates_aligned_offline_bundle(exported_site):
+    site_dir, stats = exported_site
     assert stats["dispatches"] == len(PRESET_QUERIES)
     assert stats["clarifications"] >= 2
     assert stats["confirmations"] >= 8
@@ -97,12 +105,38 @@ def test_export_static_demo_generates_aligned_offline_bundle(tmp_path: Path, mon
     assert scenarios["scene_version"] == layers["scene_version"]
     assert scenarios["health"] == {"service": "VoxAero", "status": "ok", "llm_mode": "static_preview"}
 
+    _verify_scene_bundle(scenarios, PRESET_QUERIES)
+
+
+def test_export_static_demo_bundles_every_registered_scene(exported_site):
+    site_dir, stats = exported_site
+    index = json.loads((site_dir / "demo-data" / "scenes.json").read_text(encoding="utf-8"))
+    assert index["default_scene_id"] == "whu"
+    assert [scene["id"] for scene in index["scenes"]] == ["whu", "sysu_south"]
+    assert index["files"] == {
+        "whu": {"layersUrl": "demo-data/layers.json", "scenariosUrl": "demo-data/scenarios.json"},
+        "sysu_south": {
+            "layersUrl": "demo-data/sysu_south/layers.json",
+            "scenariosUrl": "demo-data/sysu_south/scenarios.json",
+        },
+    }
+    manifest = SceneManifest.model_validate_json((SCENES_DIR / "sysu_south" / "scene.json").read_bytes())
+    layers = json.loads((site_dir / index["files"]["sysu_south"]["layersUrl"]).read_text(encoding="utf-8"))
+    scenarios = json.loads((site_dir / index["files"]["sysu_south"]["scenariosUrl"]).read_text(encoding="utf-8"))
+    assert layers["scene_id"] == "sysu_south" and layers["scene"]["ui"]["area_label"] == "中大南校园"
+    assert scenarios["scene_version"] == layers["scene_version"]
+    assert stats["scenes"]["sysu_south"]["dispatches"] == len(scene_queries(manifest))
+    assert all(entry["body"].get("scene_id") == "sysu_south" for entry in scenarios["dispatches"].values())
+    _verify_scene_bundle(scenarios, scene_queries(manifest))
+
+
+def _verify_scene_bundle(scenarios: dict, queries: tuple[str, ...]) -> None:
     dispatches = scenarios["dispatches"]
     confirmations = scenarios["confirmations"]
     segments = scenarios["segments"]
 
     base_segment_keys: set[str] = set()
-    for query in PRESET_QUERIES:
+    for query in queries:
         entry = dispatches[normalize_query(query)]
         assert entry["status_code"] == 200
         body = entry["body"]

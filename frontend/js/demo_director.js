@@ -1,4 +1,13 @@
-const DEMO_QUERY = "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。";
+const DEFAULT_SCRIPT = {
+  query: "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
+  chapters: [
+    { step: 1, title: "多方案空域调度", caption: "解析有序飞越意图，同屏比选最短耗时与最大净空三维航线" },
+    { step: 2, title: "垂直起飞与跟随爬升", caption: "脱离 0–30m 地面缓冲层，入弯预判横滚并汇入 60–90m 巡检走廊" },
+    { step: 3, title: "第一人称 AR-HUD 巡航", caption: "地平线随转弯横滚联动，锁定景深虚拟航道框并实时监测障碍净空" },
+    { step: 4, title: "突发禁飞区与实时改航", caption: "前方注入阵风禁飞区阻断原航线，Agent 空中重规划并同屏对比绕飞轨迹" },
+    { step: 5, title: "靶标进近与任务复盘", caption: "第一人称对准 AR 降落十字靶标实时测距着陆，生成任务全流程时间轴" },
+  ],
+};
 
 let supportsDisplayTransition;
 function canTransitionDisplay() {
@@ -82,6 +91,7 @@ export class DemoDirector {
     this.toggleLabel = document.getElementById("director-toggle-label");
     this.controller = null;
     this.savedAutoEmergency = null;
+    this.configure(null);
 
     this.stopButton?.addEventListener("click", () => {
       const restore = document.activeElement === this.stopButton;
@@ -96,6 +106,19 @@ export class DemoDirector {
 
   get active() {
     return Boolean(this.controller);
+  }
+
+  /** 按场景清单 ui.director 刷新导播指令与五幕标题/解说词，缺省时沿用内置脚本。 */
+  configure(script) {
+    this.query = script?.query ?? DEFAULT_SCRIPT.query;
+    const chapters = new Map(DEFAULT_SCRIPT.chapters.map((chapter) => [chapter.step, chapter]));
+    for (const chapter of script?.chapters ?? []) chapters.set(chapter.step, chapter);
+    this.chapters = chapters;
+  }
+
+  showChapter(step) {
+    const { title, caption } = this.chapters.get(step);
+    this.setChapter(step, title, caption);
   }
 
   setAvailable(available) {
@@ -136,8 +159,8 @@ export class DemoDirector {
     this.setAvailable(true);
 
     try {
-      this.setChapter(1, "多方案空域调度", "解析有序飞越意图，同屏比选最短耗时与最大净空三维航线");
-      await this.hooks.dispatchDemo(DEMO_QUERY);
+      this.showChapter(1);
+      await this.hooks.dispatchDemo(this.query);
       if (signal.aborted) return;
 
       const proposal = this.hooks.getProposal();
@@ -158,7 +181,7 @@ export class DemoDirector {
       }
 
       await waitUntil(() => this.hooks.getState().mission && this.hooks.getState().frame, signal, 8000);
-      this.setChapter(2, "垂直起飞与跟随爬升", "脱离 0–30m 地面缓冲层，入弯预判横滚并汇入 60–90m 巡检走廊");
+      this.showChapter(2);
       this.hooks.setRate(2);
       await sleep(750, signal);
       this.hooks.setView("follow");
@@ -168,7 +191,7 @@ export class DemoDirector {
         return frame && frame.leg?.phase === "cruise" && frame.leg.horizontal > 8 && (frame.groundSpeed ?? 0) > 5;
       }, signal);
 
-      this.setChapter(3, "第一人称 AR-HUD 巡航", "地平线随转弯横滚联动，锁定景深虚拟航道框并实时监测障碍净空");
+      this.showChapter(3);
       this.hooks.setRate(1);
       this.hooks.setView("fpv");
       await sleep(3200, signal);
@@ -180,7 +203,7 @@ export class DemoDirector {
 
       let replanned = false;
       if (this.hooks.canInjectWindGust()) {
-        this.setChapter(4, "突发禁飞区与实时改航", "前方注入阵风禁飞区阻断原航线，Agent 空中重规划并同屏对比绕飞轨迹");
+        this.showChapter(4);
         replanned = await this.hooks.triggerWindGust();
       }
       if (replanned) {
@@ -198,7 +221,7 @@ export class DemoDirector {
 
       const beforeApproach = this.hooks.getState().frame;
       if (beforeApproach && !beforeApproach.complete) {
-        this.setChapter(5, "靶标进近与任务复盘", "第一人称对准 AR 降落十字靶标实时测距着陆，生成任务全流程时间轴");
+        this.showChapter(5);
         this.hooks.setView("fpv");
         this.hooks.setRate(2);
         await waitUntil(() => this.hooks.getState().frame?.complete, signal);

@@ -33,6 +33,9 @@ export class ApiClient {
     this.apiBase = "api";
     this.layersUrl = "demo-data/layers.json";
     this.scenariosUrl = "demo-data/scenarios.json";
+    this.scenesUrl = "demo-data/scenes.json";
+    this.sceneId = null;
+    this.sceneIndex = null;
     this.scenarios = null;
     this.layersCache = null;
     this.initPromise = null;
@@ -58,6 +61,7 @@ export class ApiClient {
           this.mode = "static_preview";
           this.layersUrl = config.layersUrl || this.layersUrl;
           this.scenariosUrl = config.scenariosUrl || this.scenariosUrl;
+          this.scenesUrl = config.scenesUrl || this.scenesUrl;
           this.scenarios = await this.#fetchStaticJson(this.scenariosUrl, "离线场景快照");
           return this;
         }
@@ -86,7 +90,47 @@ export class ApiClient {
   }
 
   resolveOnlineUrl(path) {
-    return `${this.apiBase}/${cleanEndpoint(path)}`;
+    const endpoint = cleanEndpoint(path);
+    const scoped = endpoint === "layers/all" && this.sceneId ? `?scene=${encodeURIComponent(this.sceneId)}` : "";
+    return `${this.apiBase}/${endpoint}${scoped}`;
+  }
+
+  /** 返回 { default_scene_id, scenes: [...] }；旧版单场景后端或缺少离线索引时返回 null。 */
+  async listScenes() {
+    await this.init();
+    if (this.isOffline) {
+      try {
+        const response = await fetch(this.scenesUrl);
+        this.sceneIndex = response.ok ? await response.json() : null;
+      } catch {
+        this.sceneIndex = null;
+      }
+      return this.sceneIndex;
+    }
+    try {
+      const response = await fetch(this.resolveOnlineUrl("scenes"));
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 切换后续请求所属场景；离线模式同时换装该场景的图层与预计算剧本快照。 */
+  async setScene(sceneId) {
+    await this.init();
+    if (this.isOffline) {
+      const files = this.sceneIndex?.files ? ownEntry(this.sceneIndex.files, sceneId) : null;
+      if (!files) throw new Error(`离线预览未收录场景 ${sceneId}。`);
+      const scenarios = files.scenariosUrl === this.scenariosUrl && this.scenarios
+        ? this.scenarios : await this.#fetchStaticJson(files.scenariosUrl, "离线场景快照");
+      if (files.layersUrl !== this.layersUrl) this.layersCache = null;
+      this.layersUrl = files.layersUrl;
+      this.scenariosUrl = files.scenariosUrl;
+      this.scenarios = scenarios;
+    }
+    this.segmentKeys = new WeakMap();
+    this.activeSegmentKey = null;
+    this.sceneId = sceneId;
   }
 
   activateRoute(routeResult) {
@@ -113,10 +157,12 @@ export class ApiClient {
       return this.#offlineRequest(cleanEndpoint(path), payload, exchange);
     }
     const url = this.resolveOnlineUrl(path);
-    const options = payload === undefined ? {} : {
+    const scoped = payload && this.sceneId && !Object.hasOwn(payload, "scene_id")
+      ? { ...payload, scene_id: this.sceneId } : payload;
+    const options = scoped === undefined ? {} : {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(scoped),
     };
     let response;
     let raw;
@@ -161,7 +207,7 @@ export class ApiClient {
       mode: "fallback_mock",
       model_called: false,
       model_fallback: false,
-      detail: "当前为离线导播预览，仅支持预设演示、一键导播与珞瑜门消歧；在本机启动后端可解锁自由输入。",
+      detail: "当前为离线导播预览，仅支持预设演示、一键导播与地点消歧；在本机启动后端可解锁自由输入。",
       thought_steps: [
         { step: 1, role: "action", content: "classify_dispatch" },
         { step: 2, role: "observation", content: "离线导播预览未收录该自由文本指令，请使用界面预设按钮或本地启动后端。" },

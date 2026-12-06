@@ -41,7 +41,7 @@
       <span class="brand-wordmark"><strong lang="en">VoxAero</strong><span>维空智航</span></span>
       <div class="campus">
         <svg class="icon" aria-hidden="true"><use href="#icon-pin"/></svg>
-        <h1>武汉大学 · 信息学部</h1>
+        <h1><span id="scene-title">武汉大学 · 信息学部</span><select id="scene-select" class="scene-select" aria-label="切换低空示范区" hidden></select></h1>
         <span id="scene-status" class="tabular" role="status">加载地图…</span>
       </div>
     </div>
@@ -69,7 +69,7 @@
     </div>
   </header>
   <main class="workspace">
-    <section class="scene" aria-label="武汉大学信息学部三维空域地图">
+    <section id="scene-region" class="scene" aria-label="武汉大学信息学部三维空域地图">
       <div id="map"></div>
       <div class="scene-vignette" aria-hidden="true"></div>
       <div id="hud-overlay" class="hud-overlay" hidden>
@@ -221,7 +221,7 @@
       <div id="active-mission" class="active-mission"></div>
       <section id="agent-welcome" class="welcome" aria-labelledby="welcome-heading">
         <h3 id="welcome-heading"><span class="welcome-emoji" aria-hidden="true">🧭</span> 使用帮助</h3>
-        <p>在武大信息学部规划配送、巡检和应急仿真。</p>
+        <p>在<span data-scene-area>武大信息学部</span>规划配送、巡检和应急仿真。</p>
         <ol class="welcome-steps">
           <li><strong>描述任务</strong><span>说明要做什么、从哪里飞到哪里。可以按顺序补充途经地点、巡航高度和避让区域。</span></li>
           <li><strong>核对航线</strong><span>地点有歧义时，可选地点、描述附近地标或在地图上点选。确认起终点和航线后，再开始仿真。</span></li>
@@ -296,7 +296,7 @@
           <button type="button" data-preset="route" disabled><svg class="icon" aria-hidden="true"><use href="#icon-route"/></svg>多点比选</button>
         </div>
         <div id="offline-guide" class="offline-guide" role="note" hidden>
-          <p><strong>离线导播预览</strong> · 已禁用自由输入与地图选点，可点击上方导播、预设及珞瑜门消歧完整体验。本地启动完整后端：</p>
+          <p><strong>离线导播预览</strong> · 已禁用自由输入与地图选点，可点击上方导播、预设及<span data-scene-disambiguation>珞瑜门消歧</span>完整体验，顶栏可切换示范区。本地启动完整后端：</p>
           <code class="mono">conda run -n VoxAero uvicorn backend.main:app --reload</code>
         </div>
         <form id="dispatch-form">
@@ -323,7 +323,7 @@
       <div>
         <p class="micro">VoxAero · 维空智航</p>
         <h2 id="user-guide-title" tabindex="-1" autofocus>用户指南</h2>
-        <p>在武大信息学部规划航线，观察无人机飞行，并体验应急改航。</p>
+        <p>在<span data-scene-area>武大信息学部</span>规划航线，观察无人机飞行，并体验应急改航。顶栏校区名可切换示范区。</p>
       </div>
       <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭用户指南">×</button></form>
     </header>

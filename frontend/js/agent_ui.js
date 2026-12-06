@@ -20,7 +20,14 @@ const ACTION_STEPS = {
   clarify_dispatch: ["地点补全", "更新起终点，沿用既定约束。"],
   replan_emergency: ["应急评估", "按事件类型评估绕飞或备降。"],
 };
+const DEFAULT_PLACEHOLDERS = { idle: "例如：从 VP01 巡检至 VP04", clarify: "例如：食堂" };
 const decimal = (value) => value.toFixed(1);
+
+function setTrailingText(node, value) {
+  const text = [...node.childNodes].findLast((child) => child.nodeType === Node.TEXT_NODE);
+  if (text) text.nodeValue = value;
+  else node.append(value);
+}
 const CORRIDORS = { delivery: "30–60 m", inspection: "60–90 m" };
 const number = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -114,12 +121,15 @@ export class AgentUI {
     this.presets = [...document.querySelectorAll("[data-preset]")];
     this.welcomeExamples = [...this.guide.querySelectorAll("[data-welcome-example]")];
     this.missionNumber = 0;
+    this.queries = { ...PRESETS };
+    this.autoPlay = new Set(["emergency"]);
+    this.placeholders = { ...DEFAULT_PLACEHOLDERS };
     for (const button of this.presets) {
       button.addEventListener("click", () => {
         const preset = button.dataset.preset;
-        const query = PRESETS[preset];
+        const query = this.queries[preset];
         if (!this.offlineMode) this.setInput(query);
-        dispatch(query, { newTask: true, autoPlay: preset === "emergency" });
+        dispatch(query, { newTask: true, autoPlay: this.autoPlay.has(preset) });
       });
     }
     this.form.addEventListener("submit", (event) => {
@@ -144,7 +154,7 @@ export class AgentUI {
     });
     for (const button of this.welcomeExamples) {
       button.addEventListener("click", () => {
-        const query = PRESETS[button.dataset.welcomeExample];
+        const query = this.queries[button.dataset.welcomeExample];
         this.clear.click();
         if (this.offlineMode) {
           this.showGuide(false);
@@ -156,6 +166,50 @@ export class AgentUI {
         this.input.focus();
       });
     }
+  }
+
+  /** 按场景清单 ui 刷新预设指令与按钮文案、欢迎示例、输入提示和场景地名。 */
+  applyScene(sceneUi) {
+    if (!sceneUi) return;
+    const presets = new Map((sceneUi.presets ?? []).map((preset) => [preset.id, preset]));
+    if (presets.size) {
+      this.queries = Object.fromEntries([...presets].map(([id, preset]) => [id, preset.query]));
+      this.autoPlay = new Set([...presets.values()].filter((preset) => preset.auto_play).map((preset) => preset.id));
+      for (const button of this.presets) {
+        const preset = presets.get(button.dataset.preset);
+        button.hidden = !preset?.show_in_composer;
+        if (preset) setTrailingText(button, preset.label);
+      }
+      for (const button of this.welcomeExamples) {
+        const preset = presets.get(button.dataset.welcomeExample);
+        button.hidden = !preset?.welcome_label;
+        if (!preset?.welcome_label) continue;
+        const emoji = button.querySelector(".welcome-emoji");
+        if (emoji) emoji.textContent = preset.welcome_emoji ?? "";
+        setTrailingText(button, " " + preset.welcome_label);
+      }
+    }
+    this.placeholders = {
+      idle: sceneUi.placeholder || DEFAULT_PLACEHOLDERS.idle,
+      clarify: sceneUi.clarify_placeholder || DEFAULT_PLACEHOLDERS.clarify,
+    };
+    for (const node of document.querySelectorAll("[data-scene-area]")) node.textContent = sceneUi.area_label;
+    for (const node of document.querySelectorAll("[data-scene-disambiguation]")) {
+      node.textContent = sceneUi.disambiguation_label;
+    }
+    if (!this.offlineMode && this.clear.hidden) this.input.placeholder = this.placeholders.idle;
+  }
+
+  /** 切换场景时清空上一场景的调度记录、任务卡与地点消歧，回到使用帮助。 */
+  resetConversation() {
+    this.traceResize?.disconnect();
+    this.messages.replaceChildren();
+    this.mission.replaceChildren();
+    this.plan = null;
+    this.activePlan = null;
+    this.setClarification(false);
+    if (!this.offlineMode) this.setInput("");
+    this.showGuide(true);
   }
 
   setOfflinePreview(offline) {
@@ -361,7 +415,7 @@ export class AgentUI {
     document.getElementById("submit-label").textContent = active ? "提交补答" : "规划航线";
     if (!this.offlineMode) {
       this.input.placeholder = question ? `回复${question.label}的方位或附近地标`
-        : active ? "例如：食堂" : "例如：从 VP01 巡检至 VP04";
+        : active ? this.placeholders.clarify : this.placeholders.idle;
     }
     if (!question) {
       this.clarification.hidden = true;

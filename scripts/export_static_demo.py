@@ -13,8 +13,9 @@ from time import perf_counter
 
 from fastapi.testclient import TestClient
 
-from backend.config import DATA_DIR, FRONTEND_DIR, LLMSettings, PROJECT_DIR
+from backend.config import DATA_DIR, FRONTEND_DIR, SCENES_DIR, LLMSettings, PROJECT_DIR
 from backend.main import create_app
+from backend.schemas import DynamicHazard, SceneManifest
 
 WGS84_A = 6378137.0
 WGS84_F = 1.0 / 298.257223563
@@ -27,15 +28,18 @@ CLIMB_SPEED_MPS = 3.0
 HAZARD_AHEAD_CANDIDATES = (7.0, 9.0, 5.0, 12.0, 15.0, 4.0, 3.0, 2.5, 18.0, 23.0)
 TRAILING_PUNCTUATION = re.compile(r"[。.！!？?\s]+$")
 
-PRESET_QUERIES = (
-    "中午高峰配送：将餐食从信息学部食堂送至测国重楼顶，避开图书馆静谧区",
-    "夜间高空安防巡检：从信息学部起飞，沿 60–90m 巡检层前往图书馆西侧巡检点",
-    "应急航线演示：从 VP02 沿 60–90m 巡检层前往 VP03",
-    "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
-    "从信息学部附近找一个可起飞的地面点，去图书馆西侧巡检，绕开静谧区。",
-    "从珞瑜门到青年宿舍楼",
-    "核验图书馆静谧区是否禁飞",
-)
+SCENES_INDEX = "demo-data/scenes.json"
+
+
+def scene_queries(manifest: SceneManifest) -> tuple[str, ...]:
+    """离线快照覆盖的指令：场景清单 ui 预设与一键导播指令（去重保序）。"""
+    queries = [preset.query for preset in manifest.ui.presets]
+    if manifest.ui.director:
+        queries.append(manifest.ui.director.query)
+    return tuple(dict.fromkeys(queries))
+
+
+PRESET_QUERIES = scene_queries(SceneManifest.model_validate_json((DATA_DIR / "scene.json").read_bytes()))
 
 
 def normalize_query(query: str) -> str:
@@ -249,8 +253,10 @@ def _sample_cruise_timestamps(track: SimTrack, *, step_s: float, max_count: int)
 
 
 class ScenarioExporter:
-    def __init__(self, client: TestClient, layers: dict) -> None:
+    def __init__(self, client: TestClient, layers: dict, scene_id: str) -> None:
         self.client = client
+        self.scene_id = scene_id
+        self.spatial = client.app.state.registry.get(scene_id).agent.spatial
         self.layers = layers
         self.scene_version: str = layers["scene_version"]
         self.battery_model: dict[str, float] = layers["battery_model"]
@@ -265,14 +271,11 @@ class ScenarioExporter:
     def _fresh_mission_token(self, base_token: str | None, prior_hazards: tuple[dict, ...] = ()) -> str | None:
         if not base_token:
             return None
-        spatial = self.client.app.state.agent.spatial
-        cloned = spatial.restart(base_token)
+        cloned = self.spatial.restart(base_token)
         if cloned is None:
             raise RuntimeError(f"Mission token {base_token} expired during static export")
-        from backend.schemas import DynamicHazard
-
         for hazard in prior_hazards:
-            spatial.remember_hazard(cloned, DynamicHazard.model_validate(hazard))
+            self.spatial.remember_hazard(cloned, DynamicHazard.model_validate(hazard))
         return cloned
 
     def build_route_segment(
@@ -330,6 +333,7 @@ class ScenarioExporter:
                 for hazard in track.candidate_hazards(elapsed_s, active_hazards, remaining_points):
                     isolated_token = self._fresh_mission_token(base_mission_token, active_hazards)
                     wind_payload = {
+                        "scene_id": self.scene_id,
                         "current_pos": current_pos,
                         "scene_version": self.scene_version,
                         "target_id": target_id,
@@ -370,6 +374,7 @@ class ScenarioExporter:
             low_battery_value = round(min(battery_here, 14.0), 4)
             isolated_low_token = self._fresh_mission_token(base_mission_token, active_hazards)
             low_payload = {
+                "scene_id": self.scene_id,
                 "current_pos": current_pos,
                 "scene_version": self.scene_version,
                 "target_id": target_id,
@@ -424,111 +429,120 @@ class ScenarioExporter:
         )
 
 
-def export_snapshots(scene_directory: Path | None = None) -> tuple[dict, dict]:
-    app = create_app(LLMSettings(), directory=scene_directory)
+def export_snapshots(scene_directory: Path | None = None, scenes_dir: Path | None = None) -> tuple[dict, dict]:
+    """导出单一默认场景的图层与预计算剧本（兼容 v1.0.0 单场景入口）。"""
+    app = create_app(LLMSettings(), directory=scene_directory, scenes_dir=scenes_dir)
     with TestClient(app) as client:
-        layers_resp = client.get("/api/layers/all")
-        if layers_resp.status_code != 200:
-            raise RuntimeError(f"GET /api/layers/all failed with {layers_resp.status_code}")
-        layers = layers_resp.json()
-        scene_version = layers["scene_version"]
-        exporter = ScenarioExporter(client, layers)
+        return export_scene(client, client.app.state.registry.default_scene_id)
 
-        dispatches: dict[str, dict] = {}
-        clarifications: dict[str, dict] = {}
-        confirmations: dict[str, dict] = {}
 
-        def export_choices(choices_body: dict) -> None:
-            candidate_token = choices_body["candidate_token"]
-            for option in choices_body["options"]:
-                option_id = option["id"]
-                conf_resp = client.post(
-                    "/api/agent/confirm-candidate",
+def export_scene(client: TestClient, scene_id: str) -> tuple[dict, dict]:
+    """调用真实本地确定性引擎，为指定场景导出图层快照与预设/导播/消歧/应急剧本。"""
+    layers_resp = client.get("/api/layers/all", params={"scene": scene_id})
+    if layers_resp.status_code != 200:
+        raise RuntimeError(f"GET /api/layers/all?scene={scene_id} failed with {layers_resp.status_code}")
+    layers = layers_resp.json()
+    scene_version = layers["scene_version"]
+    manifest = client.app.state.registry.get(scene_id).manifest
+    exporter = ScenarioExporter(client, layers, scene_id)
+
+    dispatches: dict[str, dict] = {}
+    clarifications: dict[str, dict] = {}
+    confirmations: dict[str, dict] = {}
+
+    def export_choices(choices_body: dict) -> None:
+        candidate_token = choices_body["candidate_token"]
+        for option in choices_body["options"]:
+            option_id = option["id"]
+            conf_resp = client.post(
+                "/api/agent/confirm-candidate",
+                json={
+                    "scene_id": scene_id,
+                    "candidate_token": candidate_token,
+                    "option_id": option_id,
+                    "scene_version": scene_version,
+                },
+            )
+            conf_body = conf_resp.json()
+            seg_key = (
+                exporter.register_planned_result(conf_body)
+                if conf_resp.status_code == 200 and conf_body.get("status") == "planned"
+                else None
+            )
+            confirmations[f"{candidate_token}::{option_id}"] = {
+                "status_code": conf_resp.status_code,
+                "segment_key": seg_key,
+                "body": conf_body,
+            }
+
+    for query in scene_queries(manifest):
+        resp = client.post(
+            "/api/agent/dispatch",
+            json={"query": query, "scene_id": scene_id, "scene_version": scene_version},
+        )
+        body = resp.json()
+        seg_key = None
+        status = body.get("status")
+
+        if resp.status_code == 200 and status == "planned":
+            seg_key = exporter.register_planned_result(body)
+        elif resp.status_code == 200 and status == "choose_endpoints":
+            export_choices(body)
+        elif body.get("clarification") and body.get("clarification_token"):
+            canonical_token = body["clarification_token"]
+            options = body["clarification"].get("options") or []
+            for idx, option in enumerate(options):
+                reply_text = option["reply"]
+                if idx == 0:
+                    turn_token = canonical_token
+                else:
+                    fresh = client.post(
+                        "/api/agent/dispatch",
+                        json={"query": query, "scene_id": scene_id, "scene_version": scene_version},
+                    ).json()
+                    turn_token = fresh["clarification_token"]
+                reply_resp = client.post(
+                    "/api/agent/dispatch",
                     json={
-                        "candidate_token": candidate_token,
-                        "option_id": option_id,
+                        "scene_id": scene_id,
+                        "query": reply_text,
+                        "clarification_token": turn_token,
                         "scene_version": scene_version,
                     },
                 )
-                conf_body = conf_resp.json()
-                seg_key = (
-                    exporter.register_planned_result(conf_body)
-                    if conf_resp.status_code == 200 and conf_body.get("status") == "planned"
-                    else None
-                )
-                confirmations[f"{candidate_token}::{option_id}"] = {
-                    "status_code": conf_resp.status_code,
-                    "segment_key": seg_key,
-                    "body": conf_body,
+                reply_body = reply_resp.json()
+                reply_seg = None
+                if reply_resp.status_code == 200 and reply_body.get("status") == "planned":
+                    reply_seg = exporter.register_planned_result(reply_body)
+                elif reply_resp.status_code == 200 and reply_body.get("status") == "choose_endpoints":
+                    export_choices(reply_body)
+                clarifications[f"{canonical_token}::{normalize_query(reply_text)}"] = {
+                    "status_code": reply_resp.status_code,
+                    "segment_key": reply_seg,
+                    "body": reply_body,
                 }
 
-        for query in PRESET_QUERIES:
-            resp = client.post(
-                "/api/agent/dispatch",
-                json={"query": query, "scene_version": scene_version},
-            )
-            body = resp.json()
-            seg_key = None
-            status = body.get("status")
-
-            if resp.status_code == 200 and status == "planned":
-                seg_key = exporter.register_planned_result(body)
-            elif resp.status_code == 200 and status == "choose_endpoints":
-                export_choices(body)
-            elif body.get("clarification") and body.get("clarification_token"):
-                canonical_token = body["clarification_token"]
-                options = body["clarification"].get("options") or []
-                for idx, option in enumerate(options):
-                    reply_text = option["reply"]
-                    if idx == 0:
-                        turn_token = canonical_token
-                    else:
-                        fresh = client.post(
-                            "/api/agent/dispatch",
-                            json={"query": query, "scene_version": scene_version},
-                        ).json()
-                        turn_token = fresh["clarification_token"]
-                    reply_resp = client.post(
-                        "/api/agent/dispatch",
-                        json={
-                            "query": reply_text,
-                            "clarification_token": turn_token,
-                            "scene_version": scene_version,
-                        },
-                    )
-                    reply_body = reply_resp.json()
-                    reply_seg = None
-                    if reply_resp.status_code == 200 and reply_body.get("status") == "planned":
-                        reply_seg = exporter.register_planned_result(reply_body)
-                    elif reply_resp.status_code == 200 and reply_body.get("status") == "choose_endpoints":
-                        export_choices(reply_body)
-                    clarifications[f"{canonical_token}::{normalize_query(reply_text)}"] = {
-                        "status_code": reply_resp.status_code,
-                        "segment_key": reply_seg,
-                        "body": reply_body,
-                    }
-
-            dispatches[normalize_query(query)] = {
-                "status_code": resp.status_code,
-                "segment_key": seg_key,
-                "body": body,
-            }
-
-        scenarios = {
-            "schema_version": 1,
-            "scene_version": scene_version,
-            "health": {
-                "service": "VoxAero",
-                "status": "ok",
-                "llm_mode": "static_preview",
-            },
-            "dispatches": dispatches,
-            "clarifications": clarifications,
-            "confirmations": confirmations,
-            "segments": exporter.segments,
-            "restarts": exporter.restarts,
+        dispatches[normalize_query(query)] = {
+            "status_code": resp.status_code,
+            "segment_key": seg_key,
+            "body": body,
         }
-        return layers, scenarios
+
+    scenarios = {
+        "schema_version": 1,
+        "scene_version": scene_version,
+        "health": {
+            "service": "VoxAero",
+            "status": "ok",
+            "llm_mode": "static_preview",
+        },
+        "dispatches": dispatches,
+        "clarifications": clarifications,
+        "confirmations": confirmations,
+        "segments": exporter.segments,
+        "restarts": exporter.restarts,
+    }
+    return layers, scenarios
 
 
 PROTECTED_REPO_DIRS = (
@@ -569,9 +583,25 @@ def validate_output_dir(site_dir: Path) -> Path:
     return resolved
 
 
-def build_static_site(site_dir: Path, *, scene_directory: Path | None = None) -> dict[str, int]:
+def export_all(scene_directory: Path | None = None, scenes_dir: Path | None = SCENES_DIR) -> tuple[dict, dict]:
+    """导出全部注册场景：返回 /api/scenes 清单与 {scene_id: (layers, scenarios)}。"""
+    app = create_app(LLMSettings(), directory=scene_directory, scenes_dir=scenes_dir)
+    with TestClient(app) as client:
+        listing = client.get("/api/scenes").json()
+        return listing, {scene["id"]: export_scene(client, scene["id"]) for scene in listing["scenes"]}
+
+
+def scene_files(scene_id: str, default_scene_id: str) -> dict[str, str]:
+    """默认场景沿用 v1.0.0 的 demo-data/ 根路径，其余示范区写入 demo-data/<scene_id>/。"""
+    prefix = "demo-data/" if scene_id == default_scene_id else f"demo-data/{scene_id}/"
+    return {"layersUrl": prefix + "layers.json", "scenariosUrl": prefix + "scenarios.json"}
+
+
+def build_static_site(
+    site_dir: Path, *, scene_directory: Path | None = None, scenes_dir: Path | None = SCENES_DIR,
+) -> dict:
     resolved_site_dir = validate_output_dir(site_dir)
-    layers, scenarios = export_snapshots(scene_directory=scene_directory)
+    listing, exported = export_all(scene_directory=scene_directory, scenes_dir=scenes_dir)
     if resolved_site_dir.exists():
         shutil.rmtree(resolved_site_dir)
     shutil.copytree(
@@ -580,21 +610,31 @@ def build_static_site(site_dir: Path, *, scene_directory: Path | None = None) ->
         ignore=shutil.ignore_patterns("demo-data", "runtime-config.json", "__pycache__", ".DS_Store"),
     )
     shutil.copy2(PROJECT_DIR / "LICENSE", resolved_site_dir / "LICENSE")
-    demo_dir = resolved_site_dir / "demo-data"
-    demo_dir.mkdir(parents=True, exist_ok=True)
-    layers_path = demo_dir / "layers.json"
-    scenarios_path = demo_dir / "scenarios.json"
-    runtime_path = resolved_site_dir / "runtime-config.json"
-
-    layers_path.write_text(json.dumps(layers, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    scenarios_path.write_text(json.dumps(scenarios, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    runtime_path.write_text(
+    default_scene_id = listing["default_scene_id"]
+    files = {scene_id: scene_files(scene_id, default_scene_id) for scene_id in exported}
+    stats: dict[str, dict] = {}
+    for scene_id, (layers, scenarios) in exported.items():
+        layers_path = resolved_site_dir / files[scene_id]["layersUrl"]
+        scenarios_path = resolved_site_dir / files[scene_id]["scenariosUrl"]
+        layers_path.parent.mkdir(parents=True, exist_ok=True)
+        layers_path.write_text(json.dumps(layers, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        scenarios_path.write_text(json.dumps(scenarios, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        stats[scene_id] = {
+            "dispatches": len(scenarios["dispatches"]),
+            "clarifications": len(scenarios["clarifications"]),
+            "confirmations": len(scenarios["confirmations"]),
+            "segments": len(scenarios["segments"]),
+            "checkpoints": sum(len(seg["checkpoints"]) for seg in scenarios["segments"].values()),
+            "layers_bytes": layers_path.stat().st_size,
+            "scenarios_bytes": scenarios_path.stat().st_size,
+        }
+    (resolved_site_dir / SCENES_INDEX).write_text(
+        json.dumps({**listing, "files": files}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8",
+    )
+    # runtime-config.json 保持 v1.0.0 字段不变；多场景索引由前端按约定路径 demo-data/scenes.json 读取。
+    (resolved_site_dir / "runtime-config.json").write_text(
         json.dumps(
-            {
-                "mode": "static_preview",
-                "layersUrl": "demo-data/layers.json",
-                "scenariosUrl": "demo-data/scenarios.json",
-            },
+            {"mode": "static_preview", **files[default_scene_id]},
             ensure_ascii=False,
             indent=2,
         )
@@ -602,16 +642,7 @@ def build_static_site(site_dir: Path, *, scene_directory: Path | None = None) ->
         encoding="utf-8",
     )
     (resolved_site_dir / ".nojekyll").write_text("", encoding="utf-8")
-    checkpoint_count = sum(len(seg["checkpoints"]) for seg in scenarios["segments"].values())
-    return {
-        "dispatches": len(scenarios["dispatches"]),
-        "clarifications": len(scenarios["clarifications"]),
-        "confirmations": len(scenarios["confirmations"]),
-        "segments": len(scenarios["segments"]),
-        "checkpoints": checkpoint_count,
-        "layers_bytes": layers_path.stat().st_size,
-        "scenarios_bytes": scenarios_path.stat().st_size,
-    }
+    return {**stats[default_scene_id], "scenes": stats}
 
 
 def main() -> None:
@@ -626,19 +657,26 @@ def main() -> None:
         "--scene-dir",
         type=Path,
         default=None,
-        help="Optional scene directory override (defaults to data/ WHU real scene)",
+        help="Optional default scene directory override (defaults to data/ WHU real scene)",
+    )
+    parser.add_argument(
+        "--scenes-dir",
+        type=Path,
+        default=SCENES_DIR,
+        help="Directory of additional demonstration scenes (default: scenes/)",
     )
     args = parser.parse_args()
     started = perf_counter()
-    stats = build_static_site(args.site_dir, scene_directory=args.scene_dir or DATA_DIR)
+    stats = build_static_site(args.site_dir, scene_directory=args.scene_dir or DATA_DIR, scenes_dir=args.scenes_dir)
     elapsed = perf_counter() - started
-    print(
-        f"Static preview exported to {args.site_dir} in {elapsed:.2f}s · "
-        f"{stats['dispatches']} dispatches, {stats['clarifications']} clarifications, "
-        f"{stats['confirmations']} confirmations, {stats['segments']} segments, "
-        f"{stats['checkpoints']} checkpoints "
-        f"(layers={stats['layers_bytes'] // 1024} KB, scenarios={stats['scenarios_bytes'] // 1024} KB)"
-    )
+    print(f"Static preview exported to {args.site_dir} in {elapsed:.2f}s")
+    for scene_id, item in stats["scenes"].items():
+        print(
+            f"  {scene_id}: {item['dispatches']} dispatches, {item['clarifications']} clarifications, "
+            f"{item['confirmations']} confirmations, {item['segments']} segments, "
+            f"{item['checkpoints']} checkpoints "
+            f"(layers={item['layers_bytes'] // 1024} KB, scenarios={item['scenarios_bytes'] // 1024} KB)"
+        )
 
 
 if __name__ == "__main__":
