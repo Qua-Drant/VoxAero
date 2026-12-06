@@ -40,6 +40,7 @@ conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --l
 | A13 | 场景禁飞区、任务避让区、有效或失效的外部空域快照 | 区分规则来源。有效快照的高度转换生效，过期、超范围或基准不明时返回对应核验状态 | [空间调度](../tests/test_spatial_dispatch.py) |
 | A14 | 16 个实景起降坪的有向点对、两类航层，以及 5 次动态绕飞 | 485 次均得到非空航线，单次三维规划耗时低于 500 ms | [实景](../tests/test_real_scene.py) |
 | A15 | 航迹贴边防擦碰抽稀、起降坪补答桥接空间地标、SessionStore LRU+TTL、多方案目标高亮 | 净空权重控制与防擦碰生效；补答跨模式保留约束；会话超时与容量淘汰符合契约；候选航线正确标注最短耗时/最大净空/低能耗 | [算法与接口](../tests/test_planner_and_api.py)、[空间调度](../tests/test_spatial_dispatch.py) |
+| A16 | 免后端静态预览包导出、前端相对路径门禁、巡航检查点应急重规划对齐 | 前端零 `/assets/` `/css/` `/js/` 绝对根路径；免 API Key 导出全部预设、珞瑜门双分支消歧、候选确认及阵风绕飞/低电量备降快照，检查点首航点坐标零突跳 | [静态导出](../tests/test_static_export.py) |
 
 ## 浏览器验收
 

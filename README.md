@@ -18,13 +18,14 @@
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white">
   <img alt="CesiumJS 零构建" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
-  <a href="docs/TEST_PLAN.md"><img alt="pytest 68 passed" src="https://img.shields.io/badge/Tests-68%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
+  <a href="docs/TEST_PLAN.md"><img alt="pytest 70 passed" src="https://img.shields.io/badge/Tests-70%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="实景 3D A* 均值 17.15 ms" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="#系统架构与防幻觉设计">🏗️ 系统架构</a> ·
+  <a href="#在线预览github-pages-离线导播模式">🌐 在线预览</a> ·
   <a href="#快速体验">🎮 快速体验</a> ·
   <a href="#快速开始免-api-key-开箱即用">🚀 快速开始</a> ·
   <a href="#配置大模型可选">🔧 配置模型</a> ·
@@ -100,6 +101,25 @@ flowchart TB
 2. **多轮状态机消歧而非盲猜**：遇到同名入口（如东/西两处「珞喻门」）、缺失起终点或未收录地标时，通过带 TTL 的 `SessionStore`（`clarification_token` 10 分钟有效）渲染交互式消歧卡片或开放地图点选，多轮补答保留已确认槽位、硬限高与避让区。
 3. **96m / 168m 确定性地面选址与 ENU 3D A***：对非固定起降坪地标，先在 **96 米**内采样并自动剔除道路、水面、地形起伏超限（>1.5 m）、建筑净空不足或围栏内点位，验证垂直接入航层后才进入规划；近场无解时必须经用户显式确认才扩展至 **168 米**。所有巡航段在 **18×18×10 m 局部 ENU 体素**中做 3D A* 搜索，并经连续线段碰撞检测抽稀与拐角倒角平滑。
 4. **空中动态重规划与 ≥2% 电量硬余量**：突发阵风/临时禁飞区从无人机当前实时三维机位重算绕飞并保留剩余途经点；低电量备降结合航时与累计爬升估算耗电，**强制要求落地余量 ≥ 2%**，不可达时诚实返回 `HTTP 409` 并悬停留痕，绝不输出冒险航线。
+
+---
+
+## 在线预览（GitHub Pages 离线导播模式）
+
+无需安装 Python 环境或配置任何密钥，可直接在浏览器打开免后端静态三维预览（仓库启用 GitHub Pages 后由 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) 自动构建发布至 `/VoxAero/` 子路径，如 `https://qua-drant.github.io/VoxAero/`）：
+
+- **真实引擎离线快照**：构建期通过 [`scripts/export_static_demo.py`](scripts/export_static_demo.py) 调用真实 `create_app(LLMSettings())` 本地确定性引擎，预导出武大信息学部场景图层（`layers.json`）与多任务预计算航迹快照（`scenarios.json`），零后端暴露、零 API Key 依赖。
+- **完整导播与闭环体验**：界面状态栏清晰标识 **「离线导播预览」**，支持 **五幕一键导播**、**中午配送 / 夜间巡检 / 应急演示 / 动态选址 / 多点比选预设**、**「珞瑜门」同名入口多轮消歧与候选点确认**，以及 **固定巡航检查点平滑对齐的突发阵风绕飞与低电量备降**（含绕飞后连续备降与时间轴回放）。
+- **底图静默降级与完整署名**：当在线 OSM 瓦片受限或离线不可达时，三维地球自动静默降级为深色底色 + SRTM 地形 + 463 栋建筑白模 + 自动补显 OSM 道路图层，并始终保留 **ODbL / NASA SRTM / SIL OFL** 完整署名。
+- **模式边界说明**：离线导播预览会禁用自由文本输入与任意地图点选；如需体验任意自然语言指令、地图自由点选起终点/避让区或接入实时大模型，请按下方 [快速开始](#快速开始免-api-key-开箱即用) 在本机启动完整 FastAPI 后端。
+
+也可在本机一键生成并在 `/VoxAero/` 子路径下预览同款静态站点包：
+
+```powershell
+conda run -n VoxAero python -m scripts.export_static_demo --site-dir dist/VoxAero
+conda run -n VoxAero python -m http.server 8080 --directory dist
+# 浏览器访问 http://127.0.0.1:8080/VoxAero/
+```
 
 ---
 
@@ -182,7 +202,7 @@ if (!(Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Desti
 
 | 验证项目 | 实测结果（当前主干） | 备注 / 对照基线 |
 | --- | --- | --- |
-| **自动化回归测试（`pytest`）** | **68 / 68 全部通过**（`31.17s`） | 覆盖几何、ENU、3D A*、多轮消歧、选址、有序途经、应急预算与会话管理（早期 `f23fb45` 基线为 63 项） |
+| **自动化回归测试（`pytest`）** | **70 / 70 全部通过**（`-W error::DeprecationWarning`） | 覆盖几何、ENU、3D A*、多轮消歧、选址、有序途经、应急预算、会话管理与静态快照导出（早期 `f23fb45` 基线为 63 项） |
 | **武大实景 3D A* 性能基准** | **485 次平均 17.15 ms**（最大 `98.05 ms`） | 16 起降坪全部有向点对 × 双航层 + 5 次动态绕飞，远低于 `500 ms` 实时约束（`f23fb45` 基线 `22.09 ms`） |
 | **Mock 场景规划基准** | **65 次平均 14.26 ms**（最大 `65.65 ms`） | 受控几何夹具全组合验证 |
 | **30 用例语义对照评测** | 本地规则 **28/30** · `qwen-flash` **30/30** | 6 项非调度请求本地门控零消耗拦截；24 项调用模型 `fallback = 0`，均值 `795.28 ms` |
@@ -207,7 +227,7 @@ conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --l
 | **后端服务与契约** | Python 3.11 + FastAPI + Uvicorn + Pydantic v2，集中提供 REST API、OpenAPI 文档、场景版本一致性校验（`scene_version` 冲突返回 `409`）与前端静态托管 | [backend/main.py](backend/main.py) · [backend/schemas.py](backend/schemas.py) · [backend/config.py](backend/config.py) |
 | **Agent 编排与状态机** | OpenAI Python SDK Function Calling + 本地门控分类 + 硬/软高度约束解析 + `SessionStore`（线程安全 LRU+TTL，消歧/候选 `10 min`，活跃任务 `4 h`） | [backend/core/agent.py](backend/core/agent.py) · [backend/core/spatial_dispatch.py](backend/core/spatial_dispatch.py) · [backend/core/intent.py](backend/core/intent.py) · [backend/core/session.py](backend/core/session.py) |
 | **三维空间与算法** | NumPy + Shapely 2.x + `STRtree`；WGS84→ECEF→局部 ENU 投影、18×18×10 m 体素栅格、双线性 SRTM 地形净空检查、26 邻域 3D A*、连续碰撞抽稀与拐角倒角、外部空域快照基准换算 | [backend/core/airspace.py](backend/core/airspace.py) · [backend/core/planner.py](backend/core/planner.py) · [backend/core/terrain.py](backend/core/terrain.py) · [backend/core/rules.py](backend/core/rules.py) |
-| **零构建三维前端** | 原生 HTML5 + ES6 Modules + CSS Design Tokens + CesiumJS 1.119（OSM 暗色底图，零 Token）；含 `VOXAERO-01` GLB 模型、FPV Canvas AR-HUD、AGL 垂直剖面 SVG、任务时间轴回放与五幕自动导播 | [frontend/index.html](frontend/index.html) · [frontend/js/map3d.js](frontend/js/map3d.js) · [frontend/js/drone_sim.js](frontend/js/drone_sim.js) · [frontend/js/ar_hud.js](frontend/js/ar_hud.js) · [frontend/js/demo_director.js](frontend/js/demo_director.js) |
+| **零构建三维前端** | 原生 HTML5 + ES6 Modules + CSS Design Tokens + CesiumJS 1.119（OSM 暗色底图 + 离线静默降级，零 Token）；含 `VOXAERO-01` GLB 模型、FPV Canvas AR-HUD、AGL 垂直剖面 SVG、任务时间轴回放、五幕自动导播与在线/离线双模客户端 | [frontend/index.html](frontend/index.html) · [frontend/js/api_client.js](frontend/js/api_client.js) · [frontend/js/map3d.js](frontend/js/map3d.js) · [frontend/js/drone_sim.js](frontend/js/drone_sim.js) · [frontend/js/ar_hud.js](frontend/js/ar_hud.js) · [frontend/js/demo_director.js](frontend/js/demo_director.js) |
 
 ### 主要 REST 接口
 

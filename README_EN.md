@@ -7,6 +7,10 @@
 <p align="center">Voxel-Based 3D Low-Altitude Navigation &amp; Spatial Agent Digital Twin Dispatch Platform<br>First Real-World Campus Scene: Wuhan University Information Sciences Campus (463 OSM Buildings + SRTM Terrain)</p>
 
 <p align="center">
+  <a href="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml"><img src="https://github.com/Qua-Drant/VoxAero/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
+
+<p align="center">
   <a href="README.md">中文</a> · <strong>English</strong>
 </p>
 
@@ -14,13 +18,14 @@
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white">
   <img alt="CesiumJS Zero-Build" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
-  <a href="docs/TEST_PLAN.md"><img alt="pytest 68 passed" src="https://img.shields.io/badge/Tests-68%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
+  <a href="docs/TEST_PLAN.md"><img alt="pytest 70 passed" src="https://img.shields.io/badge/Tests-70%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="Real-Scene 3D A* 17.15 ms avg" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="#system-architecture--anti-hallucination-design">🏗️ Architecture</a> ·
+  <a href="#live-3d-preview-github-pages-offline-director-mode">🌐 Live Preview</a> ·
   <a href="#interactive-walkthrough">🎮 Walkthrough</a> ·
   <a href="#quick-start-zero-api-key-ready">🚀 Quick Start</a> ·
   <a href="#optional-llm-configuration">🔧 LLM Setup</a> ·
@@ -99,6 +104,25 @@ flowchart TB
 
 ---
 
+## Live 3D Preview (GitHub Pages Offline Director Mode)
+
+Explore the full 3D digital twin directly in your browser without installing Python or configuring any API key (published under `/VoxAero/`, e.g. `https://qua-drant.github.io/VoxAero/`, via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) once GitHub Pages is enabled on the repository):
+
+- **Real-Engine Deterministic Snapshots**: During CI build, [`scripts/export_static_demo.py`](scripts/export_static_demo.py) runs `create_app(LLMSettings())` in-process to precompute `layers.json` and `scenarios.json` with zero backend exposure and zero API keys.
+- **Full Showcase Coverage**: Clearly badged as **`离线导播预览` (Offline Director Preview)**, supporting the **5-Act Auto-Director**, **delivery / inspection / emergency / dynamic siting / multi-route comparison presets**, **twin-gate (`珞瑜门`) multi-turn disambiguation**, and **checkpoint-aligned mid-cruise wind-gust detours & low-battery diversions** (plus timeline replay).
+- **Silent Tile Fallback & Attribution**: If online OSM raster tiles are unreachable, CesiumJS silently degrades to a dark globe + SRTM terrain + 463 extruded buildings + auto-enabled OSM road vectors while preserving full **ODbL / NASA SRTM / SIL OFL** attributions.
+- **Scope Boundary**: Free-text prompt entry and arbitrary map point-picking are disabled in offline preview mode; launch the local FastAPI backend below ([Quick Start](#quick-start-zero-api-key-ready)) to unlock unrestricted natural-language dispatch, custom map picking, and live LLM Function Calling.
+
+You can also export and serve the exact `/VoxAero/` static preview bundle locally:
+
+```bash
+conda run -n VoxAero python -m scripts.export_static_demo --site-dir dist/VoxAero
+conda run -n VoxAero python -m http.server 8080 --directory dist
+# Open http://127.0.0.1:8080/VoxAero/
+```
+
+---
+
 ## Interactive Walkthrough
 
 > **30-Second Showcase**: Launch the app and click **`一键导播` (Auto-Director)** in the right-hand console to watch a self-running **5-Act engineering demo** (Multi-route trade-off comparison → Vertical climb & chase camera → FPV AR-HUD cruise → Mid-flight wind-gust NFZ injection with live detour comparison → AR target landing & timeline replay). Manual controls take over smoothly at any moment.
@@ -168,7 +192,7 @@ Every test and benchmark runs locally without an API key. See [docs/TEST_PLAN.md
 
 | Benchmark / Suite | Measured Result (Current `main`) | Notes / Historical Baseline |
 | --- | --- | --- |
-| **Pytest Regression Suite** | **68 / 68 passed** (`31.17s`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget & LRU/TTL sessions (`f23fb45` baseline: 63 passed) |
+| **Pytest Regression Suite** | **70 / 70 passed** (`-W error::DeprecationWarning`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget, LRU/TTL sessions & static bundle export (`f23fb45` baseline: 63 passed) |
 | **WHU Real-Scene 3D A\* Benchmark** | **485 runs · 17.15 ms avg** (max `98.05 ms`) | All 16×15 ordered vertiport pairs × 2 corridors + 5 dynamic detours; well under the `500 ms` budget (`f23fb45` baseline: `22.09 ms`) |
 | **Controlled Mock Scene Benchmark** | **65 runs · 14.26 ms avg** (max `65.65 ms`) | Exhaustive synthetic geometry & stacked restriction checks |
 | **30-Case Dispatch Eval (`evaluate_dispatch.py`)** | Local **28/30** · `qwen-flash` **30/30** | 6 non-dispatch queries intercepted locally at zero token cost; 24 model calls with `0` fallbacks (`795.28 ms` avg) |
@@ -193,7 +217,7 @@ conda run --no-capture-output -n VoxAero python -m scripts.evaluate_dispatch --l
 | **Backend API & Contracts** | Python 3.11, FastAPI, Uvicorn, Pydantic v2 — REST routes, OpenAPI schema, `scene_version` optimistic concurrency (`HTTP 409` on mismatch), static serving | [backend/main.py](backend/main.py) · [backend/schemas.py](backend/schemas.py) · [backend/config.py](backend/config.py) |
 | **Agent & State Machine** | OpenAI Python SDK Function Calling, local gate classifier, hard/soft altitude parser, thread-safe LRU+TTL `SessionStore` (`10 min` clarification/candidate, `4 h` mission) | [backend/core/agent.py](backend/core/agent.py) · [backend/core/spatial_dispatch.py](backend/core/spatial_dispatch.py) · [backend/core/intent.py](backend/core/intent.py) · [backend/core/session.py](backend/core/session.py) |
 | **3D Geospatial & Planning** | NumPy, Shapely 2.x, `STRtree` — WGS84→ECEF→ENU frame, 18×18×10m voxel grid, bilinear SRTM terrain clearance, 26-neighbor 3D A*, continuous-collision smoothing & corner beveling, external airspace snapshot datum conversion | [backend/core/airspace.py](backend/core/airspace.py) · [backend/core/planner.py](backend/core/planner.py) · [backend/core/terrain.py](backend/core/terrain.py) · [backend/core/rules.py](backend/core/rules.py) |
-| **Zero-Build 3D Frontend** | Vanilla HTML5, ES6 Modules, CSS Design Tokens, CesiumJS 1.119 (dark OSM tiles, no Ion token) — custom `VOXAERO-01` GLB quadrotor, FPV Canvas AR-HUD, AGL vertical profile SVG, flight replay timeline & 5-Act Director | [frontend/index.html](frontend/index.html) · [frontend/js/map3d.js](frontend/js/map3d.js) · [frontend/js/drone_sim.js](frontend/js/drone_sim.js) · [frontend/js/ar_hud.js](frontend/js/ar_hud.js) · [frontend/js/demo_director.js](frontend/js/demo_director.js) |
+| **Zero-Build 3D Frontend** | Vanilla HTML5, ES6 Modules, CSS Design Tokens, CesiumJS 1.119 (dark OSM tiles + silent offline road fallback, no Ion token) — custom `VOXAERO-01` GLB quadrotor, FPV Canvas AR-HUD, AGL vertical profile SVG, flight replay timeline, 5-Act Director & dual online/static API client | [frontend/index.html](frontend/index.html) · [frontend/js/api_client.js](frontend/js/api_client.js) · [frontend/js/map3d.js](frontend/js/map3d.js) · [frontend/js/drone_sim.js](frontend/js/drone_sim.js) · [frontend/js/ar_hud.js](frontend/js/ar_hud.js) · [frontend/js/demo_director.js](frontend/js/demo_director.js) |
 
 ### REST API Summary
 

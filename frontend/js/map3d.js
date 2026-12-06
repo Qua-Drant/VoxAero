@@ -113,10 +113,12 @@ function footprintDistance(rings, x, y) {
 }
 
 export class CampusMap {
-  constructor(container, bounds, terrain, origin) {
+  constructor(container, bounds, terrain, origin, { onTileFallback = null } = {}) {
     if (!Cesium) throw new Error("Cesium 资源加载失败，请检查 CDN 连接。");
     this.bounds = bounds;
     this.terrain = terrain;
+    this.tileFallbackActive = false;
+    this.onTileFallback = onTileFallback;
     this.elevation = terrainSampler(terrain);
     const [west, south, east, north] = bounds;
     const localOrigin = degrees(origin ?? [(west + east) / 2, (south + north) / 2]);
@@ -144,24 +146,33 @@ export class CampusMap {
     const tiles = new Cesium.UrlTemplateImageryProvider({
       url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
       maximumLevel: 19,
-      credit: new Cesium.Credit(
-        '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>',
-        true,
-      ),
     });
-    this.viewer.imageryLayers.add(new Cesium.ImageryLayer(tiles, {
+    this.baseImageryLayer = new Cesium.ImageryLayer(tiles, {
       brightness: 0.42,
       contrast: 1.15,
       saturation: 0.25,
       gamma: 0.66,
-    }));
+    });
+    this.viewer.imageryLayers.add(this.baseImageryLayer);
+    tiles.errorEvent.addEventListener((tileError) => {
+      if (tileError) tileError.retry = false;
+      if (!this.tileFallbackActive && !this.tileFallbackScheduled) {
+        this.tileFallbackScheduled = true;
+        setTimeout(() => this.activateTileFallback(), 0);
+      }
+    });
     this.viewer.scene.globe.baseColor = color("#15191e");
     this.viewer.scene.globe.enableLighting = false;
     this.viewer.scene.globe.depthTestAgainstTerrain = Boolean(terrain);
     if (terrain) {
       this.viewer.scene.globe.maximumScreenSpaceError = 1.3;
-      this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM / Mapzen", true));
     }
+    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit(
+      '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>',
+      true,
+    ));
+    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM / Mapzen", true));
+    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Fonts: Inter · JetBrains Mono · Noto Sans SC (SIL OFL)", true));
     this.viewer.scene.fog.enabled = false;
     this.viewer.scene.backgroundColor = color("#080a0f");
     this.viewer.scene.skyAtmosphere.show = false;
@@ -185,7 +196,7 @@ export class CampusMap {
       orientation: new Cesium.ConstantProperty(),
       point: { pixelSize: 9, color: color("#96ffe1"), outlineColor: color("#124e48"), outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
       model: {
-        uri: "/assets/voxaero-01.glb",
+        uri: "assets/voxaero-01.glb",
         minimumPixelSize: 56,
         maximumScale: 2.5,
         runAnimations: true,
@@ -307,7 +318,25 @@ export class CampusMap {
     }
     this.drawGrid(this.layers.get("airspace").entities, data.airspace_layers);
     await Promise.all(Array.from(this.layers.values(), (layer) => this.viewer.dataSources.add(layer)));
+    if (this.tileFallbackActive && this.roadFeatures.length) {
+      this.showLayer("roads", true);
+      this.onTileFallback?.();
+    }
     this.resetView();
+  }
+
+  activateTileFallback() {
+    if (this.tileFallbackActive) return;
+    this.tileFallbackActive = true;
+    if (this.baseImageryLayer) {
+      this.viewer.imageryLayers.remove(this.baseImageryLayer, false);
+      this.baseImageryLayer = null;
+    }
+    if (this.layers?.has("roads") && this.roadFeatures?.length) {
+      this.showLayer("roads", true);
+      this.onTileFallback?.();
+    }
+    this.viewer.scene.requestRender();
   }
 
   addPad({ id, name, altitude, type }, coordinates) {

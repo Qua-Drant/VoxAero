@@ -11,3 +11,9 @@ __pycache__/
 *.log
 third_party/
 /.agents/skills/modern-web-guidance/
+dist/
+_site/
+demo-data/
+frontend/demo-data/
+runtime-config.json
+frontend/runtime-config.json

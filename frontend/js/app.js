@@ -6,6 +6,7 @@ import { batteryReading, paintBattery } from "./battery_display.js";
 import { AgentUI, plainDispatchText } from "./agent_ui.js";
 import { VerticalProfile } from "./flight_profile.js";
 import { DemoDirector } from "./demo_director.js";
+import { apiClient } from "./api_client.js";
 
 const element = (id) => document.getElementById(id);
 const layerToggles = [...document.querySelectorAll("[data-layer]")];
@@ -50,6 +51,7 @@ let activeThreat = null;
 let lastTelemetry = -Infinity;
 let profile;
 let director;
+let pendingCheckpointAbort = null;
 const timeline = element("flight-timeline");
 const seek = element("dock-seek");
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -87,6 +89,53 @@ function sampleEmergency(legs, demo) {
   return null;
 }
 
+function sampleOfflineEmergency(routeResult, demo) {
+  if (!demo && Math.random() >= .35) return null;
+  const windList = apiClient.checkpointsFor(routeResult, "wind_gust");
+  const batteryList = apiClient.checkpointsFor(routeResult, "low_battery");
+  const type = windList.length && (!batteryList.length || Math.random() < .5) ? "wind_gust"
+    : batteryList.length ? "low_battery" : null;
+  if (!type) return null;
+  const list = type === "wind_gust" ? windList : batteryList;
+  const chosen = list[Math.min(list.length - 1, Math.floor(list.length * (.25 + Math.random() * .4)))];
+  return chosen ? { at: chosen.elapsed_s, type } : null;
+}
+
+function cancelPendingCheckpoint() {
+  if (!pendingCheckpointAbort) return;
+  pendingCheckpointAbort.abort();
+  pendingCheckpointAbort = null;
+}
+
+function waitForCheckpoint(targetSeconds, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    let rafId = null;
+    const stop = (ok) => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      signal.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => stop(false);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const check = () => {
+      if (!sim || !mission || !sim.playing || frame?.complete) {
+        stop(false);
+        return;
+      }
+      if (sim.elapsed >= targetSeconds - 0.02) {
+        stop(true);
+        return;
+      }
+      rafId = requestAnimationFrame(check);
+    };
+    rafId = requestAnimationFrame(check);
+  });
+}
+
 function setupEmergencyMenu() {
   const fallback = element("emergency-menu");
   const panel = element("emergency-actions");
@@ -108,42 +157,12 @@ function text(id, value) {
   if (target.textContent !== value) target.textContent = value;
 }
 
-async function api(path, payload, exchange) {
-  const options = payload === undefined ? {} : {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  };
-  let response;
-  let raw;
-  try {
-    response = await fetch(path, options);
-    raw = await response.text();
-  } catch (error) {
-    const detail = response ? "读取回复时连接中断。" : "没有收到调度回复，请检查本机服务。";
-    if (response) exchange?.receive(response, detail);
-    else exchange?.fail(detail);
-    throw new Error(detail, { cause: error });
-  }
-  let body;
-  try {
-    body = JSON.parse(raw);
-  } catch (error) {
-    exchange?.receive(response, raw);
-    throw new Error("服务返回了无法解析的响应正文。", { cause: error });
-  }
-  exchange?.receive(response, body);
-  if (!response.ok) {
-    const error = new Error(typeof body?.detail === "string" ? body.detail : "请求失败，请检查参数后重试。");
-    error.steps = body?.thought_steps;
-    error.dispatchNotice = body?.status ? body : null;
-    error.temporaryFence = body?.temporary_nofly_zone;
-    throw error;
-  }
-  return body;
+function api(path, payload, exchange) {
+  return apiClient.request(path, payload, exchange);
 }
 
 function updateControls() {
+  const offlineMode = apiClient.isOffline;
   const planned = Boolean(mission);
   const replaying = Boolean(review?.active);
   const locked = Boolean(busy) || replaying;
@@ -152,17 +171,20 @@ function updateControls() {
   const canPlan = Boolean(sim) && !locked && !isInFlight();
   ui.setAvailable(canPlan, Boolean(draft || proposal));
   director?.setAvailable(Boolean(sim) && !busy && !review?.active && !guide.open);
-  for (const button of pickButtons) button.disabled = !canPlan;
-  element("clear-spatial").disabled = !canPlan;
-  playButton.disabled = !replaying && (!planned || locked || Boolean(draft || proposal) || frame?.complete || mission?.hold);
-  resetButton.disabled = !planned || locked || Boolean(draft || proposal);
+  for (const button of pickButtons) button.disabled = offlineMode || !canPlan;
+  element("avoid-radius").disabled = offlineMode || !canPlan;
+  element("clear-spatial").disabled = offlineMode || !canPlan;
+  playButton.disabled = !replaying && (!planned || (Boolean(busy) && busy !== "replan-arm") || Boolean(draft || proposal) || frame?.complete || mission?.hold);
+  resetButton.disabled = !planned || (Boolean(busy) && busy !== "replan-arm") || Boolean(draft || proposal);
   focusButton.disabled = !sim;
-  windButton.disabled = !cruising || locked || mission.hazards.length >= 20;
-  batteryButton.disabled = !cruising || locked || mission.diverted;
+  const offlineWindReady = !offlineMode || Boolean(mission && frame && apiClient.nextCheckpoint(mission.current, "wind_gust", frame.elapsed));
+  const offlineBatteryReady = !offlineMode || Boolean(mission && frame && apiClient.nextCheckpoint(mission.current, "low_battery", frame.elapsed));
+  windButton.disabled = !cruising || locked || mission.hazards.length >= 20 || !offlineWindReady;
+  batteryButton.disabled = !cruising || locked || mission.diverted || !offlineBatteryReady;
   review?.setAvailable(review.record?.sceneVersion === sceneVersion
     && !busy && !draft && !proposal && (!isInFlight() || mission?.hold));
   for (const button of rateButtons) {
-    button.disabled = !planned || Boolean(busy);
+    button.disabled = !planned || (Boolean(busy) && busy !== "replan-arm");
     button.setAttribute("aria-pressed", Number(button.dataset.rate) === (replaying ? review.rate : sim?.rate));
   }
   for (const button of viewButtons) {
@@ -176,8 +198,10 @@ function updateControls() {
   element("play-icon").setAttribute("href", playing ? "#icon-pause" : "#icon-play");
   seek.hidden = !replaying;
   text("emergency-hint", replaying ? "回放中。退出回放后可操作当前任务。"
+    : busy === "replan-arm" ? "正在飞抵前方巡航检查点以平滑触发改航。"
     : busy === "replan" ? "仿真已暂停，正在计算新航线。"
-    : cruising ? "应急事件将从当前飞行位置重新规划。"
+    : cruising && offlineMode && !offlineWindReady && !offlineBatteryReady ? "已过当前航段离线应急检查点。"
+    : cruising ? (offlineMode ? "应急事件将在前方预计算巡航检查点平滑改航。" : "应急事件将从当前飞行位置重新规划。")
       : "进入巡航后可手动模拟应急。");
 }
 
@@ -188,7 +212,7 @@ function isInFlight() {
 function flightState() {
   if (review?.active) return "历史回放";
   if (busy === "dispatch") return "调度中";
-  if (busy === "replan") return "重规划中";
+  if (busy === "replan" || busy === "replan-arm") return "重规划中";
   if (proposal) return proposal.result.choice_type === "routes" ? "候选航线 · 待选择" : "候选起降点 · 待选择";
   if (draft) return "候选航线 · 待确认";
   if (mission?.hold) return "应急悬停";
@@ -206,11 +230,11 @@ function flightState() {
 function refreshFlightState() {
   text("flight-state", flightState());
   const moving = frame?.playing && !frame.onGround && !review?.active;
-  const tone = busy === "replan" || mission?.hold || (moving && mission?.rerouted) ? "warn"
+  const tone = busy === "replan" || busy === "replan-arm" || mission?.hold || (moving && mission?.rerouted) ? "warn"
     : busy === "dispatch" ? "vector" : moving ? frame.instrumentTone : "neutral";
   element("flight-state").dataset.tone = tone;
   if (!review?.active && mission && !draft && !proposal && busy !== "dispatch") {
-    const state = busy === "replan" ? "应急 · 改航中" : mission.hold ? "应急 · 悬停"
+    const state = busy === "replan" || busy === "replan-arm" ? "应急 · 改航中" : mission.hold ? "应急 · 悬停"
       : frame?.complete ? (mission.diverted ? "已备降" : "任务完成")
         : frame?.playing ? "已确认 · 执行中" : frame?.elapsed ? "任务已暂停" : "已确认 · 待起飞";
     ui.setMissionState(state, tone);
@@ -312,7 +336,7 @@ function paintTelemetry(next, currentSim) {
   text("duration", format.format(next.duration - next.elapsed) + " s");
   map.updateAircraftTag(next.altitudeText, next.instrumentTone, next.agl);
   if (profile.track === currentSim.track) profile.paint(next);
-  const emergencyPhase = !review?.active && !next.onGround && (busy === "replan" || mission?.hold || mission?.rerouted)
+  const emergencyPhase = !review?.active && !next.onGround && (busy === "replan" || busy === "replan-arm" || mission?.hold || mission?.rerouted)
     ? flightState() : null;
   hud.update(currentSim.view === "fpv", next, next.onGround ? null : clearance, emergencyPhase, activeThreat);
 }
@@ -382,6 +406,7 @@ function installRoute(result, target, battery = 100, rerouted = false, incident 
   mission.comparison = comparison;
   mission.target = target;
   mission.current = result;
+  apiClient.activateRoute(result);
   mission.rerouted = rerouted;
   mission.segments.push({ result, target, battery, start: mission.elapsedBeforeSegment, volumes: [...mission.volumes] });
   mission.nextVisit = 0;
@@ -408,7 +433,9 @@ function installRoute(result, target, battery = 100, rerouted = false, incident 
   profile.paint(frame);
   if (!rerouted) {
     mission.climbEnds = sim.track.legs.find((leg) => leg.phase !== "takeoff")?.start ?? sim.track.duration;
-    mission.automaticEvent = sampleEmergency(sim.track.legs, mission.demo);
+    mission.automaticEvent = apiClient.isOffline
+      ? sampleOfflineEmergency(result, mission.demo)
+      : sampleEmergency(sim.track.legs, mission.demo);
   }
   setMissionTimeline();
 }
@@ -478,7 +505,7 @@ function clearClarification() {
   clarificationToken = undefined;
   clarificationQuery = undefined;
   ui.setClarification(false);
-  ui.status("请输入新的完整调度指令。");
+  ui.status(apiClient.isOffline ? "已取消当前消歧，请点选预设演示或一键导播。" : "请输入新的完整调度指令。");
 }
 
 function showDispatchNotice(result, query) {
@@ -544,9 +571,13 @@ function editDraft() {
   if (!draft || busy) return;
   const { query } = draft;
   discardDraft();
-  ui.setInput(query);
-  ui.input.focus();
-  ui.status("修改调度指令后重新规划。");
+  if (apiClient.isOffline) {
+    ui.status("已取消待确认航线，可点选任一预设演示或一键导播。");
+  } else {
+    ui.setInput(query);
+    ui.input.focus();
+    ui.status("修改调度指令后重新规划。");
+  }
   refreshFlightState();
 }
 
@@ -562,7 +593,7 @@ async function dispatch(query, { autoPlay = false, newTask = false } = {}) {
   busy = "dispatch";
   refreshFlightState();
   ui.status("已发送指令，正在等候回复…");
-  const path = "/api/agent/dispatch";
+  const path = "api/agent/dispatch";
   const payload = { query, scene_version: sceneVersion, clarification_token: clarificationToken };
   if (spatialPicks.start || spatialPicks.end || spatialPicks.avoid.length) payload.spatial = spatialPicks;
   const exchange = ui.beginExchange();
@@ -663,8 +694,12 @@ function presentChoices(result, query) {
     cancel: () => {
       if (busy) return;
       discardDraft();
-      ui.input.focus({ preventScroll: true });
-      ui.status("调整地点或选点后可重新规划。");
+      if (apiClient.isOffline) {
+        ui.status("已取消候选方案，可点选其他预设场景或一键导播。");
+      } else {
+        ui.input.focus({ preventScroll: true });
+        ui.status("调整地点或选点后可重新规划。");
+      }
       refreshFlightState();
     },
   });
@@ -679,7 +714,7 @@ async function confirmCandidate(optionId) {
   const exchange = ui.beginExchange();
   ui.status("正在复核所选起降点…");
   try {
-    const result = await api("/api/agent/confirm-candidate", {
+    const result = await api("api/agent/confirm-candidate", {
       candidate_token: choices.candidate_token, option_id: optionId, scene_version: sceneVersion,
     }, exchange);
     void ui.revealSteps(exchange, result.thought_steps, zoneNames);
@@ -709,7 +744,9 @@ function renderSpatialPicks() {
   const list = markers.map(({ lon, lat, name, radius_m }) => `${name} ${lon.toFixed(5)}, ${lat.toFixed(5)}`
     + (radius_m ? ` · 半径 ${radius_m} 米` : ""));
   text("spatial-count", markers.length ? `已选 ${markers.length} 处` : "");
-  text("spatial-picks", list.join("；") || "也可在指令中填写 [经度, 纬度]。");
+  text("spatial-picks", list.join("；") || (apiClient.isOffline
+    ? "离线导播预览已禁用自由地图选点；本地启动后端可任意点选。"
+    : "也可在指令中填写 [经度, 纬度]。"));
   element("clear-spatial").hidden = !markers.length;
   map?.showPickMarkers(draft || proposal ? [] : markers);
 }
@@ -728,7 +765,7 @@ function clearSpatialPicks() {
 }
 
 function pickClarification(label) {
-  if (!clarificationToken || !sim || busy || review?.active || isInFlight()) return;
+  if (apiClient.isOffline || !clarificationToken || !sim || busy || review?.active || isInFlight()) return;
   const button = element("clarification-map-pick");
   if (pickRole === "clarification") {
     stopMapPick();
@@ -744,7 +781,7 @@ function pickClarification(label) {
 }
 
 function beginMapPick(role) {
-  if (!sim || busy || review?.active || isInFlight()) return;
+  if (apiClient.isOffline || !sim || busy || review?.active || isInFlight()) return;
   if (pickRole === role) {
     stopMapPick();
     ui.status("已取消地图点选。");
@@ -790,13 +827,48 @@ function remainingVisitPoints() {
 async function replan(type, { automatic = false } = {}) {
   const button = type === "wind_gust" ? windButton : batteryButton;
   if (button.disabled || busy || !mission) return false;
-  const hazard = type === "wind_gust" ? sim.proposeHazard(mission.hazards, remainingVisitPoints()) : null;
-  if (type === "wind_gust" && !hazard) {
-    if (automatic && !batteryButton.disabled) {
+  let offlineCheckpoint = null;
+  let hazard = null;
+  if (apiClient.isOffline) {
+    offlineCheckpoint = apiClient.nextCheckpoint(mission.current, type, sim.elapsed);
+    if (!offlineCheckpoint && automatic && type === "wind_gust" && !batteryButton.disabled) {
       type = "low_battery";
-    } else {
-      ui.status("前方巡航航段不足，无法在避开当前位置与目的地的情况下放置禁飞区。", true);
+      offlineCheckpoint = apiClient.nextCheckpoint(mission.current, type, sim.elapsed);
+    }
+    if (!offlineCheckpoint) {
+      ui.status("当前巡航段剩余航程不足以触发离线应急检查点。", true);
       return false;
+    }
+    if (!automatic) closeEmergency();
+    mission.automaticEvent = null;
+    if (offlineCheckpoint.elapsed_s > sim.elapsed + 0.08) {
+      const controller = new AbortController();
+      pendingCheckpointAbort = controller;
+      busy = "replan-arm";
+      if (!sim.playing) sim.play();
+      refreshFlightState();
+      ui.status(`正在飞抵前方巡航检查点，准备触发${eventNames[type]}…`);
+      const reached = await waitForCheckpoint(offlineCheckpoint.elapsed_s, controller.signal);
+      pendingCheckpointAbort = null;
+      if (!reached || !mission) {
+        busy = null;
+        refreshFlightState();
+        return false;
+      }
+    }
+    sim.seek(offlineCheckpoint.elapsed_s, offlineCheckpoint.battery_at_checkpoint, false);
+    if (type === "wind_gust") {
+      hazard = offlineCheckpoint.emergencies.wind_gust?.dynamic_hazard ?? null;
+    }
+  } else {
+    hazard = type === "wind_gust" ? sim.proposeHazard(mission.hazards, remainingVisitPoints()) : null;
+    if (type === "wind_gust" && !hazard) {
+      if (automatic && !batteryButton.disabled) {
+        type = "low_battery";
+      } else {
+        ui.status("前方巡航航段不足，无法在避开当前位置与目的地的情况下放置禁飞区。", true);
+        return false;
+      }
     }
   }
 
@@ -810,12 +882,15 @@ async function replan(type, { automatic = false } = {}) {
   const segmentIndex = mission.segments.length - 1;
   const event = { at: elapsed, position: before.coordinates };
   busy = "replan";
-  if (!automatic) closeEmergency();
-  if (type === "low_battery") sim.battery = Math.min(sim.battery, 14);
+  if (!automatic && !apiClient.isOffline) closeEmergency();
+  if (type === "low_battery") {
+    const offlineBattery = offlineCheckpoint?.emergencies.low_battery?.battery_percent;
+    sim.battery = offlineBattery ?? Math.min(sim.battery, 14);
+  }
   sim.pause();
   refreshFlightState();
   ui.status(`${incident}，正在从当前位置规划新航线…`);
-  const path = "/api/agent/replan";
+  const path = "api/agent/replan";
   const payload = {
     current_pos: before.coordinates,
     scene_version: sceneVersion,
@@ -881,13 +956,26 @@ async function replan(type, { automatic = false } = {}) {
 
 async function launch() {
   try {
+    await apiClient.init();
+    if (apiClient.isOffline) {
+      document.body.dataset.offlinePreview = "";
+      ui.setOfflinePreview(true);
+      renderSpatialPicks();
+    }
     const [data] = await Promise.all([
-      api("/api/layers/all"),
+      api("api/layers/all"),
       document.fonts.load('600 12px "Vox Mono"', "VP01").catch(() => []),
       document.fonts.load('600 12px "Vox CJK"', "降落靶标").catch(() => []),
     ]);
     sceneVersion = data.scene_version;
-    map = new CampusMap("map", data.bounds, data.terrain, data.origin);
+    const syncRoadsFallback = () => {
+      const roadsToggle = layerToggles.find(({ dataset }) => dataset.layer === "roads");
+      if (roadsToggle && !roadsToggle.checked) {
+        roadsToggle.checked = true;
+        updateLayerCount();
+      }
+    };
+    map = new CampusMap("map", data.bounds, data.terrain, data.origin, { onTileFallback: syncRoadsFallback });
     await map.load(data);
     padNames = new Map(data.vertiports.features.map(({ properties }) => [properties.id, properties.name]));
     zoneNames = new Map(data.nofly_zones.features.map(({ properties }) => [properties.id, properties.name]));
@@ -906,6 +994,7 @@ async function launch() {
     director = new DemoDirector({
       canStart: () => Boolean(sim && !busy && !review?.active && !guide.open),
       prepareStart: () => {
+        cancelPendingCheckpoint();
         const saved = automaticEmergency.checked;
         automaticEmergency.checked = false;
         if (review?.active) review.close();
@@ -926,7 +1015,10 @@ async function launch() {
         refreshFlightState();
         return saved;
       },
-      restoreAutoEmergency: (saved) => { automaticEmergency.checked = saved; },
+      restoreAutoEmergency: (saved) => {
+        cancelPendingCheckpoint();
+        automaticEmergency.checked = saved;
+      },
       dispatchDemo: (query) => dispatch(query, { newTask: true }),
       getProposal: () => proposal,
       previewCandidate: (index) => {
@@ -942,7 +1034,9 @@ async function launch() {
       confirmDraft: () => confirmDraft(),
       getState: () => ({ mission, frame, busy, sim }),
       canInjectWindGust: () => Boolean(mission && !windButton.disabled
-        && sim?.proposeHazard(mission.hazards, remainingVisitPoints())),
+        && (apiClient.isOffline
+          ? apiClient.nextCheckpoint(mission.current, "wind_gust", sim?.elapsed ?? 0)
+          : sim?.proposeHazard(mission.hazards, remainingVisitPoints()))),
       setView: (view) => setView(view),
       setRate: (rate) => setPlaybackRate(rate),
       focusRoute: () => focusTaskRoute(),
@@ -955,6 +1049,9 @@ async function launch() {
     });
     for (const toggle of layerToggles) {
       toggle.disabled = toggle.dataset.layer === "roads" && !data.roads;
+      if (toggle.dataset.layer === "roads" && map.tileFallbackActive && data.roads) {
+        toggle.checked = true;
+      }
       toggle.addEventListener("change", () => {
         map.showLayer(toggle.dataset.layer, toggle.checked);
         updateLayerCount();
@@ -963,8 +1060,13 @@ async function launch() {
     const heightDatum = data.terrain ? " · 地形高程" : "";
     text("scene-status", data.buildings.features.length + " 建筑 · " + padNames.size + " 起降坪" + heightDatum);
     text("pads-label", "起降坪 ×" + padNames.size);
-    text("sim-live", "仿真在线");
-    element("system-status").dataset.ready = "";
+    if (apiClient.isOffline) {
+      text("sim-live", "离线导播预览");
+      element("system-status").dataset.offline = "";
+    } else {
+      text("sim-live", "仿真在线");
+      element("system-status").dataset.ready = "";
+    }
     element("north").disabled = false;
     updateLayerCount();
     bindOrientation();
@@ -1107,6 +1209,7 @@ playButton.addEventListener("click", () => {
     return;
   }
   if (sim.playing) {
+    cancelPendingCheckpoint();
     sim.pause();
     ui.status("仿真已暂停。");
   } else {
@@ -1116,12 +1219,13 @@ playButton.addEventListener("click", () => {
 });
 resetButton.addEventListener("click", async () => {
   manualTakeover();
-  if (!mission || busy) return;
+  cancelPendingCheckpoint();
+  if (!mission || (busy && busy !== "replan-arm")) return;
   if (mission.hazards.length && mission.original.mission_token) {
     busy = "reset";
     refreshFlightState();
     try {
-      const refreshed = await api("/api/agent/restart-mission", {
+      const refreshed = await api("api/agent/restart-mission", {
         mission_token: mission.original.mission_token, scene_version: sceneVersion,
       });
       mission.original.mission_token = refreshed.mission_token;
@@ -1170,4 +1274,4 @@ document.querySelector(".composer")?.addEventListener("pointerdown", (event) => 
   if (director?.active && !event.target.closest("#director-toggle")) manualTakeover();
 });
 launch();
-api("/api/health").then(({ llm_mode }) => ui.setMode(llm_mode)).catch(() => ui.setMode(null));
+api("api/health").then(({ llm_mode }) => ui.setMode(llm_mode)).catch(() => ui.setMode(null));
