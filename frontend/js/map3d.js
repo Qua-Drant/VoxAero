@@ -160,7 +160,7 @@ export class CampusMap {
       '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>',
       true,
     ));
-    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM / Mapzen", true));
+    this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Elevation: NASA SRTM, courtesy of the U.S. Geological Survey · Mapzen Terrain Tiles", true));
     this.viewer.creditDisplay.addStaticCredit(new Cesium.Credit("Fonts: Inter · JetBrains Mono · Noto Sans SC (SIL OFL)", true));
     this.viewer.scene.fog.enabled = false;
     this.viewer.scene.backgroundColor = color("#080a0f");

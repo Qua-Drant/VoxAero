@@ -200,3 +200,29 @@ def test_dispatch_sessions_are_isolated_per_scene(multi_client):
     registry = multi_client.app.state.registry
     assert registry.get("alt").agent is not registry.get("whu").agent
     assert registry.get("alt").agent.pending is not registry.get("whu").agent.pending
+
+
+CAMPUS_TERMS = ("信息学部", "珞瑜", "珞喻", "星湖", "星空广场", "测国重", "武大", "武汉大学", "中山楼", "中山大学", "康乐园")
+
+
+def test_frontend_shell_carries_no_campus_specific_defaults():
+    """区域内容全部来自场景清单：前端初始 HTML 与脚本不内置任何校区地名、预设或导播路线。"""
+    from backend.config import FRONTEND_DIR
+
+    for path in [FRONTEND_DIR / "index.html", *sorted((FRONTEND_DIR / "js").glob("*.js"))]:
+        text = path.read_text(encoding="utf-8")
+        hits = [term for term in CAMPUS_TERMS if term in text]
+        assert not hits, f"{path.name} 内置校区文案 {hits}"
+
+
+def test_neutral_scene_without_ui_exposes_no_presets_or_director(tmp_path):
+    scene_dir = _neutral_copy(tmp_path / "custom-campus")
+    with TestClient(create_app(LLMSettings(), directory=scene_dir, scenes_dir=None)) as client:
+        ui = client.get("/api/layers/all").json()["scene"]["ui"]
+    assert ui["presets"] == [] and ui["director"] is None
+    # 地名标签由该目录自身要素推导（夹具含「信息学部」字样），其余提示文案必须为通用内容。
+    generic = {key: value for key, value in ui.items() if key not in {"area_label", "short_prefix"}}
+    assert not [term for term in CAMPUS_TERMS if term in json.dumps(generic, ensure_ascii=False)]
+    from scripts.export_static_demo import scene_queries
+
+    assert scene_queries(SceneManifest.model_validate(Airspace.from_directory(scene_dir).manifest.model_dump())) == ()

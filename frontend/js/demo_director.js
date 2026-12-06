@@ -1,5 +1,5 @@
+// 通用五幕标题与解说词（不含任何校区地名）；导播指令只来自场景清单 ui.director。
 const DEFAULT_SCRIPT = {
-  query: "从星空广场起飞，依次途经星湖、星湖南路，最后到信息学部操场巡检，比较多条航线。",
   chapters: [
     { step: 1, title: "多方案空域调度", caption: "解析有序飞越意图，同屏比选最短耗时与最大净空三维航线" },
     { step: 2, title: "垂直起飞与跟随爬升", caption: "脱离 0–30m 地面缓冲层，入弯预判横滚并汇入 60–90m 巡检走廊" },
@@ -110,10 +110,11 @@ export class DemoDirector {
 
   /** 按场景清单 ui.director 刷新导播指令与五幕标题/解说词，缺省时沿用内置脚本。 */
   configure(script) {
-    this.query = script?.query ?? DEFAULT_SCRIPT.query;
+    this.query = script?.query ?? null;
     const chapters = new Map(DEFAULT_SCRIPT.chapters.map((chapter) => [chapter.step, chapter]));
     for (const chapter of script?.chapters ?? []) chapters.set(chapter.step, chapter);
     this.chapters = chapters;
+    if (this.toggleButton && !this.active) this.toggleButton.hidden = !this.query;
   }
 
   showChapter(step) {
@@ -123,7 +124,9 @@ export class DemoDirector {
 
   setAvailable(available) {
     if (!this.toggleButton) return;
-    this.toggleButton.disabled = !this.active && !available;
+    // 场景清单未配置导播指令时隐藏入口，避免向该示范区发送其他校区的导播路线。
+    this.toggleButton.hidden = !this.active && !this.query;
+    this.toggleButton.disabled = !this.active && (!available || !this.query);
     this.toggleButton.toggleAttribute("data-running", this.active);
     if (this.toggleLabel) this.toggleLabel.textContent = this.active ? "停止导播" : "一键导播";
   }
@@ -151,7 +154,7 @@ export class DemoDirector {
   }
 
   async start() {
-    if (this.active || !this.hooks.canStart()) return;
+    if (this.active || !this.query || !this.hooks.canStart()) return;
     const controller = new AbortController();
     const { signal } = controller;
     this.controller = controller;
