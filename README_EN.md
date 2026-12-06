@@ -18,7 +18,7 @@
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white">
   <img alt="CesiumJS Zero-Build" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
-  <a href="docs/TEST_PLAN.md"><img alt="pytest 111 passed" src="https://img.shields.io/badge/Tests-111%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
+  <a href="docs/TEST_PLAN.md"><img alt="pytest 147 passed" src="https://img.shields.io/badge/Tests-147%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="Real-Scene 3D A* 17.15 ms avg" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
 </p>
@@ -122,6 +122,8 @@ conda run -n VoxAero python -m http.server 8080 --directory dist
 # Open http://127.0.0.1:8080/VoxAero/
 ```
 
+The exporter only overwrites directories it generated (marked by `.voxaero-static-export`) and refuses scene inputs such as `data/` or `scenes/` and their ancestors or descendants; delete an older unmarked export manually first. The bundle root ships `ATTRIBUTION.md` listing software, font and per-scene data licenses.
+
 ---
 
 ## Interactive Walkthrough
@@ -193,7 +195,7 @@ Every test and benchmark runs locally without an API key. See [docs/TEST_PLAN.md
 
 | Benchmark / Suite | Measured Result (Current `main`) | Notes / Historical Baseline |
 | --- | --- | --- |
-| **Pytest Regression Suite** | **111 / 111 passed** (`-W error::DeprecationWarning`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget, LRU/TTL sessions & static bundle export, multi-scene registry & SYSU scene (`f23fb45` baseline: 63 passed) |
+| **Pytest Regression Suite** | **147 / 147 passed** (`-W error::DeprecationWarning`) | Covers ENU geometry, 3D A*, multi-turn disambiguation, 96m/168m siting, ordered flyovers, emergency energy budget, LRU/TTL sessions & static bundle export, multi-scene registry & SYSU scene (`f23fb45` baseline: 63 passed) |
 | **WHU Real-Scene 3D A\* Benchmark** | **485 runs · 17.15 ms avg** (max `98.05 ms`) | All 16×15 ordered vertiport pairs × 2 corridors + 5 dynamic detours; well under the `500 ms` budget (`f23fb45` baseline: `22.09 ms`) |
 | **SYSU South Campus All-Pairs 3D A\*** | **112 runs, zero collisions, every run < 500 ms** (same gate in build self-check & `pytest`) | 8 vertiports × all ordered pairs × 2 corridors; timings via `pytest -s tests/test_sysu_scene.py` |
 | **Controlled Mock Scene Benchmark** | **65 runs · 14.26 ms avg** (max `65.65 ms`) | Exhaustive synthetic geometry & stacked restriction checks |
@@ -265,4 +267,4 @@ See [data/README.md](data/README.md) for the `scene.json` fields, vertical datum
 ## License & Attribution
 
 - Source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Qua-Drant`).
-- Campus building footprints, roads, and landmarks are derived from OpenStreetMap (`© OpenStreetMap contributors`, **ODbL 1.0**); elevation tiles originate from NASA SRTM via Mapzen / AWS Open Data; bundled web fonts retain their **SIL OFL 1.1** licenses (see [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)).
+- Campus building footprints, roads, and landmarks are derived from OpenStreetMap (`© OpenStreetMap contributors`, **ODbL 1.0**); elevation tiles originate from NASA SRTM via Mapzen / AWS Open Data (SRTM courtesy of the U.S. Geological Survey); the static preview bundle ships `ATTRIBUTION.md` plus per-scene data notices; bundled web fonts retain their **SIL OFL 1.1** licenses (see [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)).

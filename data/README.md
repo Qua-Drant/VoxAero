@@ -1,7 +1,7 @@
 # 武大信息学部场景数据
 
 - 建筑轮廓、路网和地标取自 OpenStreetMap。衍生地理数据标注 © OpenStreetMap contributors，按 ODbL 1.0 提供。每个建筑或参考地物带 `osm_ref`，文件头记录原始提取范围和 SHA-256。[OpenStreetMap 许可](https://www.openstreetmap.org/copyright)
-- 地形取自 Mapzen Terrain Tiles 的 `N30E114` Skadi 瓦片，使用 NASA SRTM 约 30 m 高程。经纬度为 WGS84，源高程为 EGM96。场景 `alt` 是相对于裁切网格最低高程 27 m 的模型米值，航层和围栏使用同一基准。[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) · [Mapzen 数据来源](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+- 地形取自 Mapzen Terrain Tiles 的 `N30E114` Skadi 瓦片，使用 NASA SRTM 约 30 m 高程（SRTM courtesy of the U.S. Geological Survey，由美国地质调查局 USGS 提供）。经纬度为 WGS84，源高程为 EGM96。场景 `alt` 是相对于裁切网格最低高程 27 m 的模型米值，航层和围栏使用同一基准。[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) · [Mapzen 数据来源](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
 - `osm_height` 表示 OSM 高度标签，`osm_levels_estimate` 表示按 OSM 楼层估算，`footprint_estimate` 表示仅供显示的轮廓估高。缺少高度或楼层依据的建筑在碰撞规划中封闭至航高上限。`base_alt` 和 `height` 共同定义模型屋面，`collision_top_alt` 可扩大包络。校内外类别无法确认时使用 `other`。
 - `VP01` 至 `VP16` 是依据地标放置的仿真起降坪。新增地面坪分布在广场、运动场、校园入口与公交站附近，重建时检查地形起伏、建筑净空、围栏和道路。`VP03` 屋面高度取 4 层估算值，地面坪使用插值地形高度。三处电子围栏是按地物定义的仿真规则。建筑和地形可用于数字孪生演示，现场使用需补充现场测量与授权信息。
 
@@ -46,7 +46,7 @@
 
 `scenes/<scene_id>/` 下每个含 `scene.json` 的目录会注册为扩展示范区，与默认场景独立持有空域、会话和 `scene_version`，不影响 `data/` 与原测试。当前收录中山大学广州校区南校园（`scenes/sysu_south/`），数据署名与 SHA-256 见该目录 `ATTRIBUTION.md`。
 
-- 选址依据：只读对比 OSM，南校园建筑 590 栋（含高度/楼层 165 栋）、命名地标密集、地形平坦；珠海校区同口径 92 栋（10 栋），且依山地形落差大。
+- 选址依据：2026-12-06 只读对比同等约 2.4 × 2.1 km 的 OSM 提取，南校园片区建筑 907 栋（含高度/楼层 342 栋）、命名节点 335 个、地形平坦；珠海校区同口径 92 栋（10 栋）、70 个，且依山地形落差大。提取范围、SHA-256、统计口径与示范区裁切计数见 `scenes/specs/sysu_selection.json`，可用 `python -m scripts.survey_campus` 复跑。
 - 城区 SRTM 在河面和空洞处有孤立负值，构建器以裁切网格 1% 分位为模型基准并把更低噪声截平，避免整体抬高相对高程。南校园的 SRTM 含树冠与建筑表面信号，地形读数仅用于仿真。
 
 新示范区写一份 spec（参考 `scenes/specs/sysu_south.json`：`scene` 清单、`nofly_zones` 与 `vertiports` 的 OSM 锚点），再运行通用构建器。首次构建加 `--download` 获取 OSM 提取与覆盖范围的 Skadi 瓦片（跨整数经纬度时自动拼接）到 `third_party/<id>_sources/`：
@@ -56,6 +56,12 @@ conda run -n VoxAero python -m scripts.build_scene --spec scenes/specs/sysu_sout
 ```
 
 构建在临时目录完成自检后才写入输出目录：体素预算、起降坪贴地或屋顶同源、双航层垂直接入、全部起降坪有序点对双航层 3D A* 零碰撞且单次 < 500 ms。
+
+构建器的写入与来源边界：
+
+- spec 的 `cache_dir` 必须是 `third_party/` 的子目录，`output` 必须是 `scenes/` 的子目录，途经路径不得为符号链接或目录联接；`--output` 目标只能不存在、为空或仅含构建器产物，产物集校验完成后整体换位发布。
+- 只从 `api.openstreetmap.org` 与 `s3.amazonaws.com` 的固定 HTTPS 地址下载并拒绝重定向；OSM 提取 ≤ 64 MB、拒绝 DTD/实体且根元素须为 `<osm>`，HGT 压缩包 ≤ 32 MB、有界解压且尺寸须为 1201² 或 3601²，覆盖范围最多 4 块瓦片。源数据先校验格式再原子写入缓存，缓存每次读取复核。
+- spec 的 `source_sha256` 可固定可版本化的输入（如 Skadi 瓦片）；实时 OSM 提取会随编辑变化，摘要记录在 `ATTRIBUTION.md`。
 
 ## 重建
 

@@ -3,7 +3,7 @@
 本目录由 `scripts/build_scene.py` 生成，请勿手工编辑；如需修改请调整 spec 后重建。
 
 - 建筑轮廓、路网与地标衍生自 OpenStreetMap，© OpenStreetMap contributors，按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。
-- 地形取自 Mapzen Terrain Tiles（AWS Open Data）Skadi 瓦片，高程源为 NASA SRTM（EGM96），[数据来源说明](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。
+- 地形取自 Mapzen Terrain Tiles（AWS Open Data）Skadi 瓦片，高程源为 NASA SRTM（EGM96），SRTM courtesy of the U.S. Geological Survey（由美国地质调查局 USGS 提供），[数据来源说明](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。
 - 起降坪与电子围栏为依据实景地物放置的仿真规则，不代表真实运行授权。
 
 ## 源数据 SHA-256

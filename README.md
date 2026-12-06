@@ -18,7 +18,7 @@
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white">
   <img alt="CesiumJS 零构建" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
-  <a href="docs/TEST_PLAN.md"><img alt="pytest 111 passed" src="https://img.shields.io/badge/Tests-111%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
+  <a href="docs/TEST_PLAN.md"><img alt="pytest 147 passed" src="https://img.shields.io/badge/Tests-147%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="实景 3D A* 均值 17.15 ms" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
 </p>
@@ -122,6 +122,8 @@ conda run -n VoxAero python -m http.server 8080 --directory dist
 # 浏览器访问 http://127.0.0.1:8080/VoxAero/
 ```
 
+导出器只覆盖自己生成的目录（根目录带 `.voxaero-static-export` 标记），拒绝以 `data/`、`scenes/` 等场景输入目录或其父子目录为目标；旧版导出目录无标记时需先手动删除。站点包根目录的 `ATTRIBUTION.md` 列出软件、字体与每套示范区数据的许可与署名。
+
 ---
 
 ## 快速体验
@@ -203,14 +205,14 @@ if (!(Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Desti
 
 | 验证项目 | 实测结果（当前主干） | 备注 / 对照基线 |
 | --- | --- | --- |
-| **自动化回归测试（`pytest`）** | **111 / 111 全部通过**（`-W error::DeprecationWarning`） | 覆盖几何、ENU、3D A*、多轮消歧、选址、有序途经、应急预算、会话管理与静态快照导出、多区域场景注册与中大示范区（早期 `f23fb45` 基线为 63 项） |
+| **自动化回归测试（`pytest`）** | **147 / 147 全部通过**（`-W error::DeprecationWarning`） | 覆盖几何、ENU、3D A*、多轮消歧、选址、有序途经、应急预算、会话管理与静态快照导出、多区域场景注册与中大示范区（早期 `f23fb45` 基线为 63 项） |
 | **武大实景 3D A* 性能基准** | **485 次平均 17.15 ms**（最大 `98.05 ms`） | 16 起降坪全部有向点对 × 双航层 + 5 次动态绕飞，远低于 `500 ms` 实时约束（`f23fb45` 基线 `22.09 ms`） |
 | **中大南校园 3D A* 全点对** | **112 次零碰撞，单次均 < 500 ms**（构建自检与 `pytest` 同口径） | 8 起降坪全部有向点对 × 双航层，耗时见 `pytest -s tests/test_sysu_scene.py` |
 | **Mock 场景规划基准** | **65 次平均 14.26 ms**（最大 `65.65 ms`） | 受控几何夹具全组合验证 |
 | **30 用例语义对照评测** | 本地规则 武大 **28/30** · 中大 **28/30** · `qwen-flash`（武大）**30/30** | 6 项非调度请求本地门控零消耗拦截；24 项调用模型 `fallback = 0`，均值 `795.28 ms` |
 
 ```powershell
-# 全量 111 项回归测试 + 485 次实景基准
+# 全量 147 项回归测试 + 485 次实景基准
 conda run --no-capture-output -n VoxAero pytest -q -s
 
 # 仅运行实景 485 次 3D A* 性能基准
@@ -280,4 +282,4 @@ conda run -n VoxAero python -m scripts.build_scene --spec scenes/specs/sysu_sout
 ## 许可证与第三方署名
 
 - 本项目源代码基于 **[MIT License](LICENSE)** 开源（`Copyright (c) 2026 Qua-Drant`）。
-- 场景矢量数据（建筑轮廓、道路、地标）衍生自 OpenStreetMap，按 **ODbL 1.0** 署名 `© OpenStreetMap contributors`；高程数据来自 Mapzen / AWS Open Data 的 NASA SRTM 瓦片；前端内置字体遵循各自 **SIL OFL 1.1** 许可（详见 [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)）。
+- 场景矢量数据（建筑轮廓、道路、地标）衍生自 OpenStreetMap，按 **ODbL 1.0** 署名 `© OpenStreetMap contributors`；高程数据来自 Mapzen / AWS Open Data 的 NASA SRTM 瓦片（SRTM courtesy of the U.S. Geological Survey）；静态预览包随附 `ATTRIBUTION.md` 与各示范区数据说明；前端内置字体遵循各自 **SIL OFL 1.1** 许可（详见 [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)）。
