@@ -656,7 +656,7 @@ def site_attribution(listing: dict, files: dict[str, dict[str, str]]) -> str:
     lines = [
         "# VoxAero 静态预览包 · 许可与数据署名",
         "",
-        "- 软件代码按 MIT 许可提供，见 [LICENSE](LICENSE)。",
+        "- 软件代码按 MITNC-1.0（MIT + NO CLAUDE License）源码可见许可提供，见 [LICENSE](LICENSE)。",
         "- 界面字体遵循 SIL OFL 1.1，见 [assets/fonts/README.md](assets/fonts/README.md)。",
         *DATA_LICENSE_LINES,
         "",

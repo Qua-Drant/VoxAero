@@ -270,14 +270,42 @@ def _verify_scene_bundle(scenarios: dict, queries: tuple[str, ...]) -> None:
         assert has_wind and has_low_bat, f"Expected both wind_gust and low_battery checkpoints on {seg_key}"
 
 
-def test_export_static_demo_ships_license_and_per_scene_data_attribution(exported_site):
+def test_export_static_demo_ships_license_and_per_scene_data_attribution(exported_site, tmp_path: Path):
     """独立下载的 Pages 工件内即可定位软件许可、字体许可与每套示范区数据的署名（含 USGS）。"""
     site_dir, _ = exported_site
+    shipped_license = (site_dir / "LICENSE").read_bytes()
+    assert shipped_license == (PROJECT_DIR / "LICENSE").read_bytes()
+    shipped_license_text = shipped_license.decode("utf-8")
+    for needle in (
+        "MIT + NO CLAUDE License (MITNC-1.0)",
+        "SPDX-License-Identifier: LicenseRef-MITNC-1.0",
+        "Copyright (c) 2026 Qua-Drant",
+    ):
+        assert needle in shipped_license_text, needle
+
     root = (site_dir / "ATTRIBUTION.md").read_text(encoding="utf-8")
-    for needle in ("MIT", "[LICENSE](LICENSE)", "SIL OFL", "© OpenStreetMap contributors", "ODbL 1.0",
+    assert "- 软件代码按 MITNC-1.0（MIT + NO CLAUDE License）源码可见许可提供，见 [LICENSE](LICENSE)。" in root
+    assert "软件代码按 MIT 许可提供" not in root
+    assert "- 界面字体遵循 SIL OFL 1.1，见 [assets/fonts/README.md](assets/fonts/README.md)。" in root
+    for line in export_static_demo.DATA_LICENSE_LINES:
+        assert line in root, line
+    for needle in ("MITNC-1.0", "[LICENSE](LICENSE)", "SIL OFL 1.1", "© OpenStreetMap contributors", "ODbL 1.0",
                    "U.S. Geological Survey", "Mapzen"):
         assert needle in root, needle
-    assert (site_dir / "assets" / "fonts" / "README.md").is_file()
+
+    fonts_src = FRONTEND_DIR / "assets" / "fonts"
+    fonts_dst = site_dir / "assets" / "fonts"
+    assert (fonts_dst / "README.md").read_bytes() == (fonts_src / "README.md").read_bytes()
+    for ofl_name in ("Inter-OFL.txt", "JetBrainsMono-OFL.txt", "NotoSansSC-OFL.txt"):
+        ofl_bytes = (fonts_dst / ofl_name).read_bytes()
+        assert ofl_bytes == (fonts_src / ofl_name).read_bytes(), ofl_name
+        assert "SIL OPEN FONT LICENSE Version 1.1" in ofl_bytes.decode("utf-8"), ofl_name
+
+    # 无自备署名文件的场景目录走默认回退分支，仅包含数据署名且保持不变。
+    fallback_notice = export_static_demo.scene_notice(tmp_path)
+    assert fallback_notice == "\n".join(("# 场景数据署名", "", *export_static_demo.DATA_LICENSE_LINES)) + "\n"
+    assert "MITNC" not in fallback_notice
+
     index = json.loads((site_dir / "demo-data" / "scenes.json").read_text(encoding="utf-8"))
     for scene in index["scenes"]:
         url = index["files"][scene["id"]]["attributionUrl"]
