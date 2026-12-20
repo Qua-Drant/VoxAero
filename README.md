@@ -20,7 +20,7 @@
   <img alt="CesiumJS 零构建" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
   <a href="docs/TEST_PLAN.md"><img alt="pytest 147 passed" src="https://img.shields.io/badge/Tests-147%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="实景 3D A* 均值 17.15 ms" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MITNC-1.0 License" src="https://img.shields.io/badge/License-MITNC--1.0-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -281,5 +281,5 @@ conda run -n VoxAero python -m scripts.build_scene --spec scenes/specs/sysu_sout
 
 ## 许可证与第三方署名
 
-- 本项目源代码基于 **[MIT License](LICENSE)** 开源（`Copyright (c) 2026 Qua-Drant`）。
+- 本项目源代码按 **[MITNC-1.0（MIT + NO CLAUDE License）](LICENSE)** 源码可见许可提供（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`，`Copyright (c) 2026 Qua-Drant`）。
 - 场景矢量数据（建筑轮廓、道路、地标）衍生自 OpenStreetMap，按 **ODbL 1.0** 署名 `© OpenStreetMap contributors`；高程数据来自 Mapzen / AWS Open Data 的 NASA SRTM 瓦片（SRTM courtesy of the U.S. Geological Survey）；静态预览包随附 `ATTRIBUTION.md` 与各示范区数据说明；前端内置字体遵循各自 **SIL OFL 1.1** 许可（详见 [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)）。

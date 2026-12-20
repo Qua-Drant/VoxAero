@@ -20,7 +20,7 @@
   <img alt="CesiumJS Zero-Build" src="https://img.shields.io/badge/3D-CesiumJS%201.119-404F65?style=flat-square">
   <a href="docs/TEST_PLAN.md"><img alt="pytest 147 passed" src="https://img.shields.io/badge/Tests-147%20passed-2F6FB2?style=flat-square&amp;logo=pytest&amp;logoColor=white"></a>
   <a href="docs/TEST_PLAN.md#最近验证"><img alt="Real-Scene 3D A* 17.15 ms avg" src="https://img.shields.io/badge/3D%20A*%20(485%20runs)-17.15%20ms%20avg-0E7490?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-334155?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MITNC-1.0 License" src="https://img.shields.io/badge/License-MITNC--1.0-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -266,5 +266,5 @@ See [data/README.md](data/README.md) for the `scene.json` fields, vertical datum
 
 ## License & Attribution
 
-- Source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Qua-Drant`).
+- Source code is provided under the source-available **[MITNC-1.0 (MIT + NO CLAUDE License)](LICENSE)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`, `Copyright (c) 2026 Qua-Drant`).
 - Campus building footprints, roads, and landmarks are derived from OpenStreetMap (`© OpenStreetMap contributors`, **ODbL 1.0**); elevation tiles originate from NASA SRTM via Mapzen / AWS Open Data (SRTM courtesy of the U.S. Geological Survey); the static preview bundle ships `ATTRIBUTION.md` plus per-scene data notices; bundled web fonts retain their **SIL OFL 1.1** licenses (see [frontend/assets/fonts/README.md](frontend/assets/fonts/README.md)).
